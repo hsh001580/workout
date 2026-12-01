@@ -8,6 +8,7 @@ import { evaluateRun, runStats, RUN_TYPES } from './run-analysis.js';
 import { fetchGarmin, toRunLog } from './garmin.js';
 import { importGarminFile, isSameRun } from './garmin-import.js';
 import { syncOnce, loadSyncConf, saveSyncConf } from './sync.js';
+import { e1rmTrend, rpeTrend, aerobicTrend, weeklyLoad, LIFTS } from './trends.js';
 import { liftE1rm, fatigueSignals, phaseAt, prescribe, LIFT_KO, garminCheckin, readinessOf } from './coach.js';
 
 const state = load();
@@ -261,7 +262,7 @@ function prefillForm() {
   renderChecklist();
   const lift = $('#formLift').value;
   const it = sessionFor(state.settings, new Date(), stats(), coachCtx()).items.find((i) => i.type === 'lift' && i.lift === lift && !i.variation);
-  if (it) { $('#formReps').value = it.reps; $('#formWeight').value = it.kg; }
+  if (it) { $('#formReps').value = it.reps; $('#formWeight').value = it.kg; $('#formSets').value = it.sets || 1; }
 }
 function updateGuide() {
   const v = $('#formView').value;
@@ -571,7 +572,7 @@ function finishEval(video, c) {
     id: uid(), date: todayISO(), lift, view, variation: isVariation,
     target: rx && !isVariation ? { kg: rx.kg, reps: rx.reps, rpe: rx.rpe } : null,
     issues: Object.values(issueCount),
-    weight: $('#formWeight').value, reps: $('#formReps').value, rpe, pain,
+    weight: $('#formWeight').value, reps: $('#formReps').value, sets: Number($('#formSets').value) || 1, rpe, pain,
     note: $('#formNote').value.trim(),
     score, selfScore, videoScore: video?.ok ? video.score : null,
     stats: video?.ok ? video.stats : null,
@@ -858,11 +859,13 @@ function lineChart(labels, series, unit = '') {
     const pts = s.values.map((v, i) => (Number.isFinite(v) ? [x(i), y(v)] : null));
     let d = '';
     let pen = false;
-    pts.forEach((p) => { if (!p) { pen = false; return; } d += `${pen ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`; pen = true; });
-    const dots = pts.filter(Boolean).map((p) => `<circle class="dot" cx="${p[0]}" cy="${p[1]}" r="3.5" fill="${s.color}"/>`).join('');
-    return `<path class="line" d="${d}" stroke="${s.color}"/>${dots}`;
+    // connect: 기록이 없는 날을 건너뛰고 이어 그림 (종목마다 기록 날짜가 다를 때)
+    pts.forEach((p) => { if (!p) { if (!s.connect) pen = false; return; } d += `${pen ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`; pen = true; });
+    const dots = s.dash ? '' : pts.filter(Boolean).map((p) => `<circle class="dot" cx="${p[0]}" cy="${p[1]}" r="3.5" fill="${s.color}"/>`).join('');
+    return `<path class="line${s.dash ? ' dash' : ''}" d="${d}" stroke="${s.color}"/>${dots}`;
   }).join('');
-  const legend = `<div class="legend">${series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}${unit ? ` (${unit})` : ''}</span>`).join('')}</div>`;
+  const shown = series.filter((s) => !s.hideLegend);
+  const legend = `<div class="legend">${shown.map((s) => `<span><i class="${s.dash ? 'dash' : ''}" style="${s.dash ? `border-color:${s.color}` : `background:${s.color}`}"></i>${esc(s.name)}${unit && shown.length === 1 ? ` (${unit})` : ''}</span>`).join('')}${unit && shown.length > 1 ? `<span>단위: ${esc(unit)}</span>` : ''}</div>`;
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img">${grid}${xl}${lines}</svg>${legend}`;
 }
 
@@ -920,6 +923,69 @@ function garminHistoryCard() {
 }
 
 let historyLift = 'squat';
+const LIFT_COLOR = { squat: '#3b82f6', bench: '#f59e0b', deadlift: '#ef4444', ohp: '#10b981' };
+
+// 1) 종목별 추정 1RM 추이 + 이전 최고 기록(점선)
+function growthCard() {
+  const { dates, series } = e1rmTrend(state.formLogs);
+  const labels = dates.map((d) => d.slice(5));
+  const lines = [];
+  for (const l of LIFTS) {
+    if (!series[l].some(Number.isFinite)) continue;
+    lines.push({ name: LIFT_LABEL[l], color: LIFT_COLOR[l], values: series[l], connect: true });
+    const best = Number(state.settings[l + 'Best']);
+    if (best > 0) lines.push({ name: `${LIFT_LABEL[l]} 이전 최고 ${best}`, color: LIFT_COLOR[l], values: dates.map(() => best), dash: true });
+  }
+  const now = LIFTS.map((l) => {
+    const v = [...series[l]].reverse().find(Number.isFinite);
+    const best = Number(state.settings[l + 'Best']);
+    return v ? `<div class="stat"><div class="l">${esc(LIFT_LABEL[l])}</div><div class="v">${Math.round(v)}kg</div>${best > 0 ? `<div class="l">이전 최고 ${best}kg</div>` : ''}</div>` : '';
+  }).join('');
+  return `<div class="card"><h2>추정 1RM 추이</h2>
+    <p class="muted">세트 기록의 무게·반복·RPE로 계산 (변형·통증 세션 제외). 점선은 설정의 이전 최고 기록.</p>
+    ${now ? `<div class="stats">${now}</div>` : ''}
+    ${lineChart(labels, lines, 'kg')}</div>`;
+}
+
+// 2) 처방 RPE vs 실제 RPE
+function rpeChart(lift) {
+  const r = rpeTrend(state.formLogs, lift);
+  if (r.dates.length < 2) return '<p class="muted">RPE를 입력한 세트 기록이 2개 이상 쌓이면 표시됩니다.</p>';
+  const over = r.actual.slice(-3).filter((a, i) => a - r.target.slice(-3)[i] >= 1).length;
+  return `${lineChart(r.dates.map((d) => d.slice(5)), [
+    { name: '처방', color: 'var(--muted)', values: r.target, dash: true },
+    { name: '실제', color: LIFT_COLOR[lift], values: r.actual },
+  ], 'RPE')}${over >= 2 ? '<p class="warn-text">최근 3회 중 2회 이상 처방보다 1 이상 힘들었음 → 피로 누적 신호 (다음 처방에서 자동으로 강도·볼륨을 낮춤)</p>' : ''}`;
+}
+
+// 3) 러닝 유산소 효율
+function aerobicCard() {
+  const a = aerobicTrend(state.runLogs);
+  if (!a.dates.length) return '';
+  const first = a.avg[Math.min(4, a.avg.length - 1)];
+  const last = a.avg[a.avg.length - 1];
+  const ch = a.avg.length >= 6 ? ((last / first - 1) * 100) : null;
+  return `<div class="card"><h2>러닝 유산소 효율</h2>
+    <p class="muted">이지·롱런에서 심박 1회당 이동 거리. 같은 심박으로 더 멀리 가면(값 ↑) 유산소 능력이 좋아지는 중. 날씨·코스 영향이 커서 5회 평균선을 함께 봅니다.</p>
+    ${ch != null ? `<p><b>${ch >= 0 ? '+' : ''}${ch.toFixed(1)}%</b> <span class="muted">(초기 5회 평균 대비 최근)</span></p>` : ''}
+    ${lineChart(a.dates.map((d) => d.slice(5)), [
+      { name: '각 러닝', color: 'var(--run)', values: a.value },
+      { name: '5회 평균', color: 'var(--lift)', values: a.avg, dash: true },
+    ], 'm/박동')}</div>`;
+}
+
+// 4) 주간 부하: 웨이트 볼륨 + 러닝 거리
+function loadCard() {
+  const w = weeklyLoad(state.formLogs, state.runLogs, 12);
+  if (w.weeks.length < 2) return '';
+  const labels = w.weeks.map((d) => d.slice(5));
+  return `<div class="card"><h2>주간 부하 (최근 12주)</h2>
+    <h3>웨이트 볼륨</h3>${lineChart(labels, [{ name: '무게×반복×세트', color: 'var(--lift)', values: w.tonnes }], '톤')}
+    <p class="muted">세트 기록 기준 (메인 리프트 탑세트 무게로 계산한 추정치)</p>
+    <h3>러닝 거리</h3>${lineChart(labels, [{ name: '주간 거리', color: 'var(--run)', values: w.km }], 'km')}
+    <p class="muted">두 그래프가 같은 주에 함께 치솟으면 회복이 부족해지기 쉬움: 한쪽이 많은 주에는 다른 쪽을 유지 수준으로</p></div>`;
+}
+
 function renderHistory() {
   const forms = [...state.formLogs].sort((a, b) => b.date.localeCompare(a.date));
   const runs = [...state.runLogs].sort((a, b) => b.date.localeCompare(a.date));
@@ -934,11 +1000,15 @@ function renderHistory() {
       ${['squat', 'bench', 'deadlift', 'ohp'].map((l) => `<div class="stat"><div class="l">${LIFT_LABEL[l]} 최근 5회</div><div class="v">${avg(byLift(l))}</div></div>`).join('')}
       <div class="stat"><div class="l">러닝 최근 5회</div><div class="v">${avg(state.runLogs.slice(-5).map((r) => r.result.score))}</div></div>
     </div></div>
+    ${growthCard()}
+    ${loadCard()}
+    ${aerobicCard()}
     ${garminHistoryCard()}
     <div class="card">
       <div class="row between"><h2>종목별 추이</h2>
         <select id="historyLift">${['squat', 'bench', 'deadlift', 'ohp'].map((l) => `<option value="${l}" ${l === historyLift ? 'selected' : ''}>${LIFT_LABEL[l]}</option>`).join('')}</select></div>
       ${e1rm ? `<p><b>속도 기반 추정 1RM: ${e1rm}kg</b> <span class="muted">(무게별 최고 속도로 계산한 하중-속도 관계, 참고용)</span></p>` : '<p class="muted">원판을 지정해 서로 다른 무게로 2번 이상 기록하면 속도 기반 1RM을 추정합니다.</p>'}
+      <h3>처방 RPE vs 실제 RPE</h3>${rpeChart(historyLift)}
       <h3>자세 점수</h3>${lineChart(labels, [{ name: '점수', color: C.a, values: lf.map((f) => f.score) }])}
       <h3>좌우 움직임 (대각선·정면 촬영)</h3>${lineChart(labels, [
         { name: '최대 무릎 밸거스', color: C.b, values: lf.map((f) => f.stats?.valgus ?? NaN) },
@@ -1031,7 +1101,7 @@ function fillSettings() {
 }
 $('#saveSettings').addEventListener('click', () => {
   const f = $('#settingsForm');
-  const numeric = ['squat1rm', 'bench1rm', 'deadlift1rm', 'ohp1rm', 'ohpMinKg', 'ohpRef6', 'ohpRef3', 'tmPercent', 'minPlate', 'weeklyKm', 'hrMax', 'hrRest'];
+  const numeric = ['squat1rm', 'bench1rm', 'deadlift1rm', 'ohp1rm', 'squatBest', 'benchBest', 'deadliftBest', 'ohpBest', 'ohpMinKg', 'ohpRef6', 'ohpRef3', 'tmPercent', 'minPlate', 'weeklyKm', 'hrMax', 'hrRest'];
   for (const k of Object.keys(state.settings)) {
     if (!f.elements[k]) continue;
     const v = f.elements[k].value;
