@@ -86,10 +86,13 @@ export function weekIndex(startDate, date = new Date()) {
 // 웨이트를 못 한 날(skips)은 '미룸'으로 비우고 (러닝은 그대로), 그 뒤 로테이션은 하루씩 밀림 (A를 못 했으면 다음 날 A)
 export const SKIPPED = { key: 'S', title: '웨이트 쉼 (다음 날로 미룸)', lifts: [], hyp: [], skipped: true };
 
-export function rotationOf(startDate, date, skips = []) {
+// 당기기(pulls): 쉬는 날에 다음 웨이트 세션을 미리 함 → 그날부터 로테이션이 하루씩 앞당겨짐 (그날의 휴식이 빠짐)
+export function rotationOf(startDate, date, skips = [], pulls = []) {
   const iso = isoOf(date);
   if (skips.includes(iso)) return SKIPPED;
-  const n = daysBetween(startDate, date) - skips.filter((d) => d >= startDate && d < iso).length;
+  const n = daysBetween(startDate, date)
+    - skips.filter((d) => d >= startDate && d < iso).length
+    + pulls.filter((d) => d >= startDate && d <= iso && !skips.includes(d)).length;
   return ROTATION[((n % 4) + 4) % 4];
 }
 
@@ -202,7 +205,7 @@ export function buildWeek(settings, weekIdx = 0, stats = null, coach = null) {
     const date = new Date(start);
     date.setDate(start.getDate() + weekIdx * 7 + i);
     const name = DAY_NAMES[(date.getDay() + 6) % 7];
-    const rotation = rotationOf(settings.startDate, date, coach?.state?.coach?.skips || []);
+    const rotation = rotationOf(settings.startDate, date, coach?.state?.coach?.skips || [], coach?.state?.coach?.pulls || []);
     const items = [];
     const extraAcc = [];
     if (coach) {

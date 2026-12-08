@@ -247,3 +247,17 @@ test('오버헤드프레스 기준 무게(6회 60kg · 3회 70kg)를 따라 처�
   const strong = ['2026-11-20', '2026-11-24', '2026-11-27'].map((date, i) => ({ id: 'o' + i, lift: 'ohp', date, weight: 70, reps: 6, rpe: 8, score: 90, issues: [] }));
   assert.ok(rx(strong, 3).kg > 70, `${rx(strong, 3).kg}`);
 });
+
+test('하루 당기기: 휴식일에 다음 세션을 하고 이후 로테이션이 하루씩 앞당겨짐, 러닝은 그대로', async () => {
+  const { rotationOf } = await import('../js/program.js');
+  const start = '2026-11-23'; // 월 A, 화 B, 수 C, 목 D, 금 A, 토 B
+  const keys = (skips, pulls) => [0, 1, 2, 3, 4, 5].map((i) => rotationOf(start, new Date(2026, 10, 23 + i), skips, pulls).key).join('');
+  assert.equal(keys([], ['2026-11-26']), 'ABCABC'); // 목(휴식)에 A를 당겨서 함
+  assert.equal(keys(['2026-11-24'], ['2026-11-27']), 'ASBCAB'); // 미루기 후 휴식일에 당기기
+  const base = { state: st(), runAcwr: null, hardRunOn: () => false };
+  const pulled = { ...base, state: { ...st(), coach: { deloadWeeks: [], deloadNotes: {}, pulls: ['2026-11-26'] } } };
+  const w = buildWeek(settings, 0, null, pulled);
+  assert.ok(w.days[3].items.some((i) => i.lift === 'squat'));
+  const runs = (x) => x.days.map((d) => d.items.filter((i) => i.type === 'run').map((i) => i.title).join('+')).join('|');
+  assert.equal(runs(w), runs(buildWeek(settings, 0, null, base)));
+});
