@@ -168,25 +168,31 @@ function renderToday() {
   const skips = state.coach.skips || [];
   const pulls = state.coach.pulls || [];
   const dayOff = (k) => { const d = new Date(now); d.setDate(now.getDate() + k); return d; };
-  // 놓친 세션 찾기: 어제부터 거슬러 올라가며 웨이트 기록이 없는 날들(최대 6일) 중 가장 이른 웨이트 예정일
+  // 지난 6일 중 웨이트 예정이던 날 (기록 여부 상관없이 직접 고를 수 있게). 기록 없는 날은 안내에도 표시
   const liftLogged = (iso) => state.formLogs.some((f) => f.date === iso) || Object.keys(state.done).some((k) => k.startsWith(iso + '-') && k.includes('-lift-'));
-  const gap = []; // 기록 없는 연속된 지난 날들 (최근 → 과거)
+  const recent = [];
   for (let k = 1; k <= 6; k++) {
-    const iso = todayISO(dayOff(-k));
-    if (iso < state.settings.startDate || liftLogged(iso)) break;
-    gap.push({ iso, d: dayOff(-k) });
+    const d = dayOff(-k);
+    const iso = todayISO(d);
+    if (iso < state.settings.startDate) break;
+    if (skips.includes(iso)) continue;
+    const ss = sessionFor(state.settings, d, stats(), coachCtx());
+    if (ss.items.some((i) => i.type === 'lift')) recent.push({ iso, name: ss.name, title: ss.rotation.title, logged: liftLogged(iso) });
   }
-  // 아직 미루지 않은 날 기준으로, 그 구간에서 가장 이른 웨이트 예정일
-  let missed = null;
-  for (const g of gap) {
-    if (skips.includes(g.iso)) continue;
-    const ss = sessionFor(state.settings, g.d, stats(), coachCtx());
-    if (ss.items.some((i) => i.type === 'lift')) missed = { ...g, title: ss.rotation.title, name: ss.name };
-  }
-  const catchupDays = missed ? gap.filter((g) => g.iso >= missed.iso && !skips.includes(g.iso)).map((g) => g.iso) : [];
-  const gapSkipped = gap.filter((g) => skips.includes(g.iso)).map((g) => g.iso);
-  const yISO = todayISO(dayOff(-1));
-  const yMissed = !!missed;
+  // 어제부터 이어진 기록 없는 웨이트 날들 (가장 최근 기록 이후)
+  const unlogged = [];
+  for (const r of recent) { if (r.logged) break; unlogged.push(r); }
+  const windowStart = todayISO(dayOff(-6));
+  const recentSkipped = skips.filter((d) => d >= windowStart && d < today);
+  const catchupFrom = (iso) => {
+    const add = [];
+    for (let k = 1; k <= 6; k++) { const x = todayISO(dayOff(-k)); if (x < iso) break; add.push(x); }
+    state.coach.skips = [...new Set([...(state.coach.skips || []), ...add])].sort();
+    persist();
+    renderToday();
+  };
+  const dayLabel = (r) => `${r.name}요일(${r.iso.slice(5)}) ${r.title}`;
+  const missed = unlogged.length ? unlogged : null;
   const todayTouched = formToday.length || Object.keys(state.done).some((k) => k.startsWith(today + '-') && k.includes('-lift-'));
   const pulledToday = pulls.includes(today);
   let nextLift = null;
@@ -197,10 +203,11 @@ function renderToday() {
   const opts = [];
   if (s.rotation.skipped) opts.push(`<li>오늘 웨이트를 내일로 미뤘습니다. <button class="link" data-adj="unskip-today">미루기 취소</button></li>`);
   if (pulledToday) opts.push(`<li>다음 웨이트 세션을 오늘로 당겼습니다. <button class="link" data-adj="unpull-today">당기기 취소</button></li>`);
-  if (gapSkipped.length) opts.push(`<li>지난 ${gapSkipped.length}일의 웨이트를 미뤄 오늘 이어서 합니다. <button class="link" data-adj="undo-catchup">취소</button></li>`);
+  if (recentSkipped.length) opts.push(`<li>최근 ${recentSkipped.length}일의 웨이트를 미뤘습니다. <button class="link" data-adj="undo-catchup">모두 취소</button></li>`);
+  for (const r of recent) opts.push(`<li><button class="ghost" data-catchup="${r.iso}">${esc(dayLabel(r))} 오늘 하기</button>${r.logged ? ' <span class="muted">(기록 있음)</span>' : ''}</li>`);
   if (lifts.length && !todayTouched && !s.rotation.skipped) opts.push(`<li><button class="ghost" data-adj="skip-today">오늘 웨이트 → 내일로 미루기</button></li>`);
   if (!pulledToday && !s.rotation.skipped && nextLift && !todayTouched) opts.push(`<li><button class="ghost" data-adj="pull-today">다음 세션(${esc(nextLift.rotation.title)}) 오늘 하기</button> <span class="muted">${lifts.length ? '오늘 예정 세션은 건너뜀' : '휴식일에 하루 당기기'}</span></li>`);
-  const skipHTML = `${yMissed ? `<div class="notice">${esc(missed.name)}요일(${missed.iso.slice(5)}) 웨이트(<b>${esc(missed.title)}</b>)부터 기록이 없습니다. 못 했다면 그 세션부터 오늘 이어서 할까요? (러닝 일정은 그대로) <button class="primary" data-adj="catchup">${esc(missed.name)}요일 세션을 오늘 하기</button></div>` : ''}
+  const skipHTML = `${missed ? `<div class="notice">최근 웨이트 기록이 없습니다. 못 한 세션을 골라 오늘 이어서 할까요? (이후 로테이션은 거기서부터, 러닝 일정은 그대로)<div class="row wrap">${missed.slice(0, 3).map((r) => `<button class="primary" data-catchup="${r.iso}">${esc(dayLabel(r))}</button>`).join('')}</div></div>` : ''}
     ${opts.length ? `<details class="adjust"${s.rotation.skipped || pulledToday ? ' open' : ''}><summary>세션 조정 (미루기·당기기)</summary><ul class="fb plain">${opts.join('')}</ul><p class="muted small">웨이트 로테이션만 바뀌고 러닝 일정은 그대로입니다.</p></details>` : ''}`;
   const pullHTML = '';
 
@@ -261,12 +268,15 @@ function renderToday() {
   const ADJ = {
     'skip-today': () => confirm('오늘 웨이트를 내일로 미룰까요? 이후 웨이트 로테이션이 하루씩 밀립니다.') && toggle('skips', today, true),
     'unskip-today': () => toggle('skips', today, false),
-    catchup: () => { state.coach.skips = [...new Set([...(state.coach.skips || []), ...catchupDays])].sort(); persist(); renderToday(); },
-    'undo-catchup': () => { state.coach.skips = (state.coach.skips || []).filter((d) => !gapSkipped.includes(d)); persist(); renderToday(); },
+    'undo-catchup': () => { state.coach.skips = (state.coach.skips || []).filter((d) => !recentSkipped.includes(d)); persist(); renderToday(); },
     'pull-today': () => confirm(lifts.length ? '오늘 예정된 웨이트를 건너뛰고 다음 세션을 할까요? 이후 로테이션이 하루씩 앞당겨집니다.' : '다음 웨이트 세션을 오늘 할까요? 이후 로테이션이 하루씩 앞당겨집니다.') && toggle('pulls', today, true),
     'unpull-today': () => toggle('pulls', today, false),
   };
   $('#tab-today').querySelectorAll('[data-adj]').forEach((b) => b.addEventListener('click', () => ADJ[b.dataset.adj]?.()));
+  $('#tab-today').querySelectorAll('[data-catchup]').forEach((b) => b.addEventListener('click', () => {
+    const r = recent.find((x) => x.iso === b.dataset.catchup);
+    if (r && confirm(`${dayLabel(r)} 세션을 오늘 할까요? 그날부터 어제까지는 미룬 것으로 처리됩니다.`)) catchupFrom(r.iso);
+  }));
   $('#saveCheckin').addEventListener('click', () => {
     const c = {};
     document.querySelectorAll('[data-ck-field]').forEach((el) => { c[el.dataset.ckField] = el.dataset.ckField === 'pain' ? el.value : Number(el.value); });
