@@ -168,13 +168,25 @@ function renderToday() {
   const skips = state.coach.skips || [];
   const pulls = state.coach.pulls || [];
   const dayOff = (k) => { const d = new Date(now); d.setDate(now.getDate() + k); return d; };
-  const yDate = dayOff(-1);
-  const yISO = todayISO(yDate);
-  const yInRange = yISO >= state.settings.startDate;
-  const ys = yInRange && !skips.includes(yISO) ? sessionFor(state.settings, yDate, stats(), coachCtx()) : null;
-  const yHasLift = !!ys?.items.some((i) => i.type === 'lift');
-  const yLogged = state.formLogs.some((f) => f.date === yISO) || Object.keys(state.done).some((k) => k.startsWith(yISO + '-') && k.includes('-lift-'));
-  const yMissed = yHasLift && !yLogged;
+  // 놓친 세션 찾기: 어제부터 거슬러 올라가며 웨이트 기록이 없는 날들(최대 6일) 중 가장 이른 웨이트 예정일
+  const liftLogged = (iso) => state.formLogs.some((f) => f.date === iso) || Object.keys(state.done).some((k) => k.startsWith(iso + '-') && k.includes('-lift-'));
+  const gap = []; // 기록 없는 연속된 지난 날들 (최근 → 과거)
+  for (let k = 1; k <= 6; k++) {
+    const iso = todayISO(dayOff(-k));
+    if (iso < state.settings.startDate || liftLogged(iso)) break;
+    gap.push({ iso, d: dayOff(-k) });
+  }
+  // 아직 미루지 않은 날 기준으로, 그 구간에서 가장 이른 웨이트 예정일
+  let missed = null;
+  for (const g of gap) {
+    if (skips.includes(g.iso)) continue;
+    const ss = sessionFor(state.settings, g.d, stats(), coachCtx());
+    if (ss.items.some((i) => i.type === 'lift')) missed = { ...g, title: ss.rotation.title, name: ss.name };
+  }
+  const catchupDays = missed ? gap.filter((g) => g.iso >= missed.iso && !skips.includes(g.iso)).map((g) => g.iso) : [];
+  const gapSkipped = gap.filter((g) => skips.includes(g.iso)).map((g) => g.iso);
+  const yISO = todayISO(dayOff(-1));
+  const yMissed = !!missed;
   const todayTouched = formToday.length || Object.keys(state.done).some((k) => k.startsWith(today + '-') && k.includes('-lift-'));
   const pulledToday = pulls.includes(today);
   let nextLift = null;
@@ -185,11 +197,10 @@ function renderToday() {
   const opts = [];
   if (s.rotation.skipped) opts.push(`<li>오늘 웨이트를 내일로 미뤘습니다. <button class="link" data-adj="unskip-today">미루기 취소</button></li>`);
   if (pulledToday) opts.push(`<li>다음 웨이트 세션을 오늘로 당겼습니다. <button class="link" data-adj="unpull-today">당기기 취소</button></li>`);
-  if (yInRange && skips.includes(yISO)) opts.push(`<li>어제 웨이트를 오늘로 미뤘습니다. <button class="link" data-adj="unskip-yesterday">취소</button></li>`);
-  if (yHasLift && !yMissed) opts.push(`<li><button class="ghost" data-adj="skip-yesterday">어제 웨이트(${esc(ys.rotation.title)})를 오늘 하기</button> <span class="muted">어제 못 했을 때</span></li>`);
+  if (gapSkipped.length) opts.push(`<li>지난 ${gapSkipped.length}일의 웨이트를 미뤄 오늘 이어서 합니다. <button class="link" data-adj="undo-catchup">취소</button></li>`);
   if (lifts.length && !todayTouched && !s.rotation.skipped) opts.push(`<li><button class="ghost" data-adj="skip-today">오늘 웨이트 → 내일로 미루기</button></li>`);
   if (!pulledToday && !s.rotation.skipped && nextLift && !todayTouched) opts.push(`<li><button class="ghost" data-adj="pull-today">다음 세션(${esc(nextLift.rotation.title)}) 오늘 하기</button> <span class="muted">${lifts.length ? '오늘 예정 세션은 건너뜀' : '휴식일에 하루 당기기'}</span></li>`);
-  const skipHTML = `${yMissed ? `<div class="notice">어제 웨이트(<b>${esc(ys.rotation.title)}</b>) 기록이 없습니다. 어제 못 했다면 그 세션을 오늘 할까요? (러닝 일정은 그대로) <button class="primary" data-adj="skip-yesterday">어제 웨이트를 오늘 하기</button></div>` : ''}
+  const skipHTML = `${yMissed ? `<div class="notice">${esc(missed.name)}요일(${missed.iso.slice(5)}) 웨이트(<b>${esc(missed.title)}</b>)부터 기록이 없습니다. 못 했다면 그 세션부터 오늘 이어서 할까요? (러닝 일정은 그대로) <button class="primary" data-adj="catchup">${esc(missed.name)}요일 세션을 오늘 하기</button></div>` : ''}
     ${opts.length ? `<details class="adjust"${s.rotation.skipped || pulledToday ? ' open' : ''}><summary>세션 조정 (미루기·당기기)</summary><ul class="fb plain">${opts.join('')}</ul><p class="muted small">웨이트 로테이션만 바뀌고 러닝 일정은 그대로입니다.</p></details>` : ''}`;
   const pullHTML = '';
 
@@ -250,8 +261,8 @@ function renderToday() {
   const ADJ = {
     'skip-today': () => confirm('오늘 웨이트를 내일로 미룰까요? 이후 웨이트 로테이션이 하루씩 밀립니다.') && toggle('skips', today, true),
     'unskip-today': () => toggle('skips', today, false),
-    'skip-yesterday': () => toggle('skips', yISO, true),
-    'unskip-yesterday': () => toggle('skips', yISO, false),
+    catchup: () => { state.coach.skips = [...new Set([...(state.coach.skips || []), ...catchupDays])].sort(); persist(); renderToday(); },
+    'undo-catchup': () => { state.coach.skips = (state.coach.skips || []).filter((d) => !gapSkipped.includes(d)); persist(); renderToday(); },
     'pull-today': () => confirm(lifts.length ? '오늘 예정된 웨이트를 건너뛰고 다음 세션을 할까요? 이후 로테이션이 하루씩 앞당겨집니다.' : '다음 웨이트 세션을 오늘 할까요? 이후 로테이션이 하루씩 앞당겨집니다.') && toggle('pulls', today, true),
     'unpull-today': () => toggle('pulls', today, false),
   };
