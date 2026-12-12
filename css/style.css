@@ -217,3 +217,7 @@ ul.small, ol.small { font-size: 0.85rem; padding-left: 18px; }
 
 .notice { background: color-mix(in srgb, #f59e0b 14%, transparent); border: 1px solid color-mix(in srgb, #f59e0b 45%, transparent); border-radius: 10px; padding: 10px 12px; margin: 8px 0; line-height: 1.6; }
 .notice button { margin-top: 6px; }
+details.adjust { margin: 8px 0; }
+details.adjust summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; }
+ul.plain { list-style: none; padding-left: 0; }
+ul.plain li { margin: 6px 0; }

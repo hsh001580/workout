@@ -29,6 +29,11 @@ export function defaultState() {
       benchBest: 145,
       deadliftBest: 220,
       ohpBest: 0,
+      // 처방 무게 보정 (kg, 종목별 가감)
+      squatAdjKg: 10,
+      benchAdjKg: 0,
+      deadliftAdjKg: 0,
+      ohpAdjKg: 0,
       tmPercent: 90,
       minPlate: 2.5, // 가장 작은 원판 (한쪽, kg) → 무게 단위 = ×2
       weeklyKm: 20, // 가민 기록이 없을 때만 사용

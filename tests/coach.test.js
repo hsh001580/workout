@@ -261,3 +261,13 @@ test('하루 당기기: 휴식일에 다음 세션을 하고 이후 로테이션
   const runs = (x) => x.days.map((d) => d.items.filter((i) => i.type === 'run').map((i) => i.title).join('+')).join('|');
   assert.equal(runs(w), runs(buildWeek(settings, 0, null, base)));
 });
+
+test('스쿼트 처방 보정 +10kg: 탑세트·백오프 모두 10kg 무겁게', async () => {
+  const { prescribe, phaseAt } = await import('../js/coach.js');
+  const ctx = (s) => ({ state: { formLogs: [], coach: {} }, settings: s, phase: phaseAt(0, {}), date: '2026-12-12' });
+  const a = prescribe('squat', ctx({ ...settings, minPlate: 2.5 }));
+  const b = prescribe('squat', ctx({ ...settings, minPlate: 2.5, squatAdjKg: 10 }));
+  assert.equal(b.kg - a.kg, 10);
+  assert.equal(b.backoff.kg - a.backoff.kg, 10);
+  assert.ok(b.reasons.some((r) => /보정 \+10kg/.test(r)));
+});

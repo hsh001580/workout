@@ -403,6 +403,13 @@ export function prescribe(lift, ctx) {
     while (n > 1 && (an ? anchorLoad(an, n, r, growth) : e1rm * pctOf(n, r)) < load * 0.985) n--;
     return n;
   };
+  // 처방 무게 보정 (설정, 예: 스쿼트 +10kg): 계산된 무게가 체감보다 가벼울 때 종목별로 일정량 가감
+  const adj = Number(settings[lift + 'AdjKg']) || 0;
+  if (adj && !painSwap) {
+    kg = rnd(kg + adj);
+    backKg = Math.min(rnd(backKg + adj), kg - step);
+    reasons.push(`설정 보정 ${adj > 0 ? '+' : ''}${adj}kg 적용`);
+  }
   if (minKg > 0 && !painSwap) {
     if (kg < minKg) {
       const before = reps;
@@ -433,7 +440,7 @@ export function prescribe(lift, ctx) {
   if (ctx.secondary) {
     // 등+팔 날의 2회차: 약점 변형이 있으면 그것, 없으면 기본 볼륨 처방
     const base = DEFAULT_SECONDARY[lift];
-    const v = variation || (base ? { name: base[0], sets: base[1], reps: base[2], kg: an ? loadAt(base[2], 7) : rnd(e1rm * base[3]), why: base[4] } : null);
+    const v = variation || (base ? { name: base[0], sets: base[1], reps: base[2], kg: rnd((an ? loadAt(base[2], 7) : e1rm * base[3]) + adj), why: base[4] } : null);
     if (!v) return null;
     if (phase.deload) { v.sets = Math.max(1, v.sets - 1); if (v.kg) v.kg = rnd(v.kg * 0.88); }
     if (minKg > 0 && v.kg != null && !variation && v.kg < minKg) {
@@ -445,7 +452,7 @@ export function prescribe(lift, ctx) {
     return { lift, secondary: true, name: v.name, sets: v.sets, reps: v.reps, kg: v.kg, rpe: 7, e1rm, e1Source: source, reasons: [v.why], cues, accessories };
   }
 
-  const single = phase.single && !painSwap ? { kg: Math.max(minKg, loadAt(1, 8.5)), rpe: 8.5 } : null;
+  const single = phase.single && !painSwap ? { kg: Math.max(minKg, rnd(loadAt(1, 8.5) + adj)), rpe: 8.5 } : null;
   return {
     lift, name, reps, rpe, kg, e1rm, e1Source: source,
     single,
