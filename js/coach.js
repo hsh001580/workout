@@ -46,10 +46,13 @@ export const LIFT_SCHEME = {
 
   // 오버헤드프레스: 작은 근육군이라 고반복·낮은 RPE로는 자극이 부족 → 탑세트를 무겁게(RPE 8~9),
   // 볼륨은 백오프와 등+팔 날의 2회차(주 2회)로 확보. 백오프 감량도 작게(5%)
+  // 주 2회 파동형: A일 = 스트렝스(저반복·무겁게), C일 = 볼륨(5회·가볍게, SECONDARY_SCHEME)
+  // 스트렝스 날은 볼륨 날보다 항상 무겁게 (예: 기준 6회 60·3회 70 → 3회 70 + 4회 65 / 볼륨 날 5회 60)
   ohp: {
-    acc: { reps: [5, 5, 4], rpe: [8, 8, 8.5], back: [3, 3, 3], backReps: [6, 6, 5], drop: 0.05 },
-    int: { reps: [3, 3, 2], rpe: [8.5, 8.5, 9], back: [3, 3, 2], backReps: [4, 3, 3], drop: 0.05 },
-    real: { reps: [2], rpe: [9], back: [2], backReps: [3], drop: 0.07 },
+    acc: { reps: [3, 3, 3], rpe: [8, 8, 8.5], back: [3, 4, 4], backReps: [4, 4, 4], drop: 0.07 },
+    int: { reps: [2, 2, 2], rpe: [8, 8.5, 9], back: [3, 3, 2], backReps: [3, 3, 3], drop: 0.06 },
+    real: { reps: [2], rpe: [9], back: [2], backReps: [2], drop: 0.07 },
+    deload: { reps: [3], back: [2], backReps: [3], drop: 0.1 },
   },
 };
 const LIFT_CAP = { deadlift: { reps: 3, backReps: 3, backSets: 4 } };
@@ -186,8 +189,10 @@ const PAIN_SWAP = {
 
 // 기본 보조 변형 (결함이 없을 때, 등+팔 날 벤치 2회차)
 // 등+팔 날 2회차 기본 처방 (약점 변형이 없을 때): [이름, 세트, 반복, e1RM 대비, 이유]
+// 볼륨 날 세트×반복 (단계별)
+const SECONDARY_SCHEME = { ohp: { acc: [4, 5], int: [3, 5], real: [2, 5], deload: [2, 5] } };
 const DEFAULT_SECONDARY = {
-  ohp: ['오버헤드 프레스 (볼륨)', 4, 6, 0.75, '오버헤드프레스 주 2회: 무거운 날 + 볼륨 날'],
+  ohp: ['오버헤드 프레스', 4, 5, 0.72, '오버헤드프레스 주 2회: 스트렝스 날(무겁게·저반복) + 볼륨 날(가볍게·5회)'],
   bench: ['퍼즈 벤치 (가슴 1초)', 3, 5, 0.7, '벤치 빈도 확보 (주 2회 이상)'],
 };
 
@@ -440,9 +445,17 @@ export function prescribe(lift, ctx) {
   if (ctx.secondary) {
     // 등+팔 날의 2회차: 약점 변형이 있으면 그것, 없으면 기본 볼륨 처방
     const base = DEFAULT_SECONDARY[lift];
-    const v = variation || (base ? { name: base[0], sets: base[1], reps: base[2], kg: rnd((an ? loadAt(base[2], 7) : e1rm * base[3]) + adj), why: base[4] } : null);
+    const ss = SECONDARY_SCHEME[lift]?.[phase.key];
+    const [bSets, bReps] = ss || [base?.[1], base?.[2]];
+    const v = variation || (base ? { name: base[0], sets: bSets, reps: bReps, kg: rnd((an ? loadAt(bReps, 7) : e1rm * base[3]) + adj), why: base[4] } : null);
     if (!v) return null;
-    if (phase.deload) { v.sets = Math.max(1, v.sets - 1); if (v.kg) v.kg = rnd(v.kg * 0.88); }
+    if (phase.deload && !ss) { v.sets = Math.max(1, v.sets - 1); if (v.kg) v.kg = rnd(v.kg * 0.88); }
+    // 볼륨 날은 스트렝스 날의 가장 가벼운 세트보다 한 단위 이상 가볍게
+    if (!variation && v.kg != null && ss) {
+      const main = prescribe(lift, { ...ctx, secondary: false });
+      const lightest = Math.min(main.kg, main.backoff?.sets ? main.backoff.kg : Infinity);
+      if (v.kg > lightest - step) v.kg = lightest - step;
+    }
     if (minKg > 0 && v.kg != null && !variation && v.kg < minKg) {
       const before = v.reps;
       v.kg = minKg;

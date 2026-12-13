@@ -103,7 +103,7 @@ test('주간 프로그램(코칭): A일 스쿼트+OHP RPE 처방, C일 오버헤
   const c = w.days[2];
   assert.equal(c.rotation.key, 'C');
   const ohp2 = c.items.find((i) => i.lift === 'ohp' && i.variation);
-  assert.ok(ohp2 && /오버헤드 프레스 2회차/.test(ohp2.title), JSON.stringify(c.items.map((i) => i.title)));
+  assert.ok(ohp2 && /볼륨 날/.test(ohp2.title), JSON.stringify(c.items.map((i) => i.title)));
   assert.ok(!c.items.some((i) => i.lift === 'bench'), 'C일에 벤치 없음');
   const dl = buildWeek(settings, 7, null, coach);
   assert.ok(dl.weeklyKm < w.weeklyKm);
@@ -218,7 +218,7 @@ test('웨이트를 미뤄도 러닝 날짜·종류는 그대로', () => {
 test('오버헤드프레스 최소 훈련 중량(60kg): 탑세트·백오프·싱글·2회차 모두 60kg 이상, 무거워진 만큼 반복 감소', async () => {
   const { prescribe, phaseAt } = await import('../js/coach.js');
   const state = { formLogs: [], coach: {} };
-  const s = { ...settings, ohp1rm: 70, ohpMinKg: 60, minPlate: 2.5 };
+  const s = { ...settings, ohp1rm: 66, ohpMinKg: 60, minPlate: 2.5 };
   for (let w = 0; w < 8; w++) {
     const phase = phaseAt(w, {});
     const r = prescribe('ohp', { state, settings: s, phase, date: '2026-12-01' });
@@ -226,7 +226,7 @@ test('오버헤드프레스 최소 훈련 중량(60kg): 탑세트·백오프·�
     for (const kg of [r.kg, r.backoff?.kg, r.single?.kg, r2.kg].filter((x) => x != null)) assert.ok(kg >= 60, `w${w} ${kg}`);
   }
   const acc = prescribe('ohp', { state, settings: s, phase: phaseAt(0, {}), date: '2026-12-01' });
-  assert.ok(acc.reps < 5 && acc.reasons.some((x) => /최소 훈련 중량 60kg/.test(x)));
+  assert.ok(acc.kg >= 60 && acc.reasons.some((x) => /최소 훈련 중량 60kg/.test(x)), JSON.stringify([acc.kg, acc.reps, acc.reasons]));
   // 0이면 제한 없음
   const free = prescribe('ohp', { state, settings: { ...s, ohpMinKg: 0 }, phase: phaseAt(0, {}), date: '2026-12-01' });
   assert.ok(free.kg < 60);
@@ -239,13 +239,13 @@ test('오버헤드프레스 기준 무게(6회 60kg · 3회 70kg)를 따라 처�
   assert.equal(Math.round(anchorLoad(an, 3, 8)), 70);
   const s = { ...settings, ohp1rm: 60, ohpMinKg: 60, ohpRef6: 60, ohpRef3: 70, minPlate: 2.5 };
   const rx = (logs, w) => prescribe('ohp', { state: { formLogs: logs, coach: {} }, settings: s, phase: phaseAt(w, {}), date: '2026-12-01' });
-  const int3 = rx([], 3); // 강화 1주차: 3회
-  assert.equal(int3.reps, 3);
-  assert.equal(int3.kg, 70);
-  assert.equal(rx([], 0).backoff.kg, 60); // 6회 백오프 = 60
+  const acc = rx([], 0); // 축적 1주차 스트렝스 날: 3회 = 기준 70kg
+  assert.equal(acc.reps, 3);
+  assert.equal(acc.kg, 70);
+  assert.equal(acc.backoff.kg, 65);
   // 70kg 6회를 RPE 8로 3세션 연속 → 기준보다 강해짐 → 무게 상승
   const strong = ['2026-11-20', '2026-11-24', '2026-11-27'].map((date, i) => ({ id: 'o' + i, lift: 'ohp', date, weight: 70, reps: 6, rpe: 8, score: 90, issues: [] }));
-  assert.ok(rx(strong, 3).kg > 70, `${rx(strong, 3).kg}`);
+  assert.ok(rx(strong, 0).kg > 70, `${rx(strong, 0).kg}`);
 });
 
 test('하루 당기기: 휴식일에 다음 세션을 하고 이후 로테이션이 하루씩 앞당겨짐, 러닝은 그대로', async () => {
@@ -270,4 +270,21 @@ test('스쿼트 처방 보정 +10kg: 탑세트·백오프 모두 10kg 무겁게'
   assert.equal(b.kg - a.kg, 10);
   assert.equal(b.backoff.kg - a.backoff.kg, 10);
   assert.ok(b.reasons.some((r) => /보정 \+10kg/.test(r)));
+});
+
+test('오버헤드프레스 스트렝스 날은 볼륨 날보다 항상 무겁고, 볼륨 날은 5회', async () => {
+  const { prescribe, phaseAt } = await import('../js/coach.js');
+  for (const extra of [{ ohpRef6: 60, ohpRef3: 70 }, { ohp1rm: 80 }, { ohp1rm: 100 }]) {
+    const s = { ...settings, ohpMinKg: 60, minPlate: 2.5, ...extra };
+    for (let w = 0; w < 8; w++) {
+      const c = { state: { formLogs: [], coach: {} }, settings: s, phase: phaseAt(w, {}), date: '2026-12-15' };
+      const str = prescribe('ohp', c);
+      const vol = prescribe('ohp', { ...c, secondary: true });
+      const lightest = Math.min(str.kg, str.backoff?.sets ? str.backoff.kg : Infinity);
+      assert.ok(str.kg > vol.kg, `w${w} ${JSON.stringify(extra)} top ${str.kg} vol ${vol.kg}`);
+      if (!c.phase.deload) assert.ok(lightest > vol.kg, `w${w} ${JSON.stringify(extra)} lightest ${lightest} vol ${vol.kg}`);
+      assert.equal(vol.reps, 5);
+      assert.ok(vol.kg >= 60);
+    }
+  }
 });

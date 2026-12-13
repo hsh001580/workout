@@ -156,7 +156,7 @@ function rxItems(rx) {
   detail += `탑세트 ${rx.reps}회 @ ${rx.kg}kg (RPE ${rx.rpe})`;
   if (rx.backoff?.sets) detail += ` → 백오프 ${rx.backoff.sets}×${rx.backoff.reps} @ ${rx.backoff.kg}kg`;
   items.push({
-    type: 'lift', lift: rx.lift, kind: 'heavy', title: rx.name, detail,
+    type: 'lift', lift: rx.lift, kind: 'heavy', title: rx.lift === 'ohp' && rx.name === LIFT_KO.ohp ? `${rx.name} (스트렝스 날)` : rx.name, detail,
     kg: rx.kg, reps: rx.reps, rpe: rx.rpe, sets: 1 + (rx.backoff?.sets || 0),
     e1rm: Math.round(rx.e1rm), note: rx.cues.join(' / '), reasons: rx.reasons,
   });
@@ -223,7 +223,7 @@ export function buildWeek(settings, weekIdx = 0, stats = null, coach = null) {
       for (const lift of rotation.secondary || []) {
         const rx = prescribe(lift, { ...ctx, secondary: true });
         if (rx) {
-          items.push({ type: 'lift', lift, kind: 'variation', variation: true, title: `${rx.name} (${LIFT_KO[lift]} 2회차)`, detail: `${rx.sets}×${rx.reps}${rx.kg ? ` @ ${rx.kg}kg` : ''}`, kg: rx.kg, reps: rx.reps, rpe: 7, note: rx.cues.concat(rx.reasons).join(' / '), reasons: [] });
+          items.push({ type: 'lift', lift, kind: 'variation', variation: true, title: rx.name === LIFT_KO[lift] ? `${rx.name} (볼륨 날)` : `${rx.name} (${LIFT_KO[lift]} 볼륨 날)`, detail: `${rx.sets}×${rx.reps}${rx.kg ? ` @ ${rx.kg}kg` : ''}`, kg: rx.kg, reps: rx.reps, rpe: 7, note: rx.cues.concat(rx.reasons).join(' / '), reasons: [] });
           extraAcc.push(...rx.accessories);
         }
       }
