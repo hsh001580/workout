@@ -301,3 +301,49 @@ test('벤치는 스트렝스만: 세트당 3회 이하, 고반복 백오프 없�
     assert.ok(r.reps <= 3 && (r.backoff?.reps ?? 0) <= 3 && (r.backoff?.sets ?? 0) <= 3, `w${w} ${r.reps} ${JSON.stringify(r.backoff)}`);
   }
 });
+
+test('재훈련 모드: 이전 최고 90% 미만이면 최근 2세션 중 좋은 값 반영 + 목표 이하·자세 좋으면 한 단위 추가', () => {
+  const s = { ...settings, minPlate: 2.5, squatBest: 180 };
+  const logs = [
+    { lift: 'squat', date: '2026-11-10', weight: 120, reps: 3, rpe: 8, score: 90, target: { rpe: 8 } },
+    { lift: 'squat', date: '2026-11-14', weight: 115, reps: 3, rpe: 8, score: 90, target: { rpe: 8 } },
+    { lift: 'squat', date: '2026-11-18', weight: 125, reps: 3, rpe: 7.5, score: 90, target: { rpe: 8 } },
+  ];
+  const normal = liftE1rm('squat', logs, { ...s, retrain: 'off' }, '2026-11-23');
+  const fast = liftE1rm('squat', logs, s, '2026-11-23');
+  assert.ok(fast.retrain);
+  assert.ok(fast.e1rm > normal.e1rm, `${fast.e1rm} > ${normal.e1rm}`);
+  assert.ok(Math.abs(fast.e1rm - e1rmOf(125, 3, 7.5)) < 1e-9);
+  const ctx = (set, extra = {}) => ({ state: st({ formLogs: logs }), settings: set, phase: P0, date: '2026-11-23', ...extra });
+  const off = prescribe('squat', ctx({ ...s, retrain: 'off' }));
+  const on = prescribe('squat', ctx(s));
+  assert.ok(on.kg >= off.kg + 5, `${on.kg} vs ${off.kg}`);
+  assert.ok(on.reasons.some((r) => r.includes('재훈련 모드') && r.includes('+5kg')));
+  assert.ok(on.backoff.kg < on.kg);
+});
+
+test('재훈련 모드: 지난 세션이 힘들었거나 자세가 흔들렸으면 추가 증량 보류', () => {
+  const s = { ...settings, minPlate: 2.5, squatBest: 180 };
+  const base = [{ lift: 'squat', date: '2026-11-14', weight: 120, reps: 3, rpe: 8, score: 90, target: { rpe: 8 } }];
+  const mk = (last) => prescribe('squat', { state: st({ formLogs: [...base, last] }), settings: s, phase: P0, date: '2026-11-23' });
+  const hard = mk({ lift: 'squat', date: '2026-11-18', weight: 125, reps: 3, rpe: 9.5, score: 90, target: { rpe: 8 } });
+  assert.ok(hard.reasons.some((r) => r.includes('추가 증량 보류')));
+  assert.ok(!hard.reasons.some((r) => r.includes('+5kg')));
+  const ugly = mk({ lift: 'squat', date: '2026-11-18', weight: 125, reps: 3, rpe: 8, score: 60, target: { rpe: 8 } });
+  assert.ok(ugly.reasons.some((r) => r.includes('자세가 흔들림')));
+});
+
+test('재훈련 모드: 이전 최고의 90%를 넘지 않고, 넘으면 일반 속도', () => {
+  const s = { ...settings, minPlate: 2.5, squatBest: 180 };
+  const near = [
+    { lift: 'squat', date: '2026-11-10', weight: 130, reps: 3, rpe: 8, score: 90 },
+    { lift: 'squat', date: '2026-11-18', weight: 150, reps: 3, rpe: 8, score: 90 },
+  ];
+  const r = liftE1rm('squat', near, s, '2026-11-23');
+  assert.ok(r.e1rm <= 180 * 0.9 + 1e-9);
+  const high = [1, 2, 3].map((i) => ({ lift: 'squat', date: `2026-11-1${i}`, weight: 155, reps: 3, rpe: 8, score: 90 }));
+  const h = liftE1rm('squat', high, s, '2026-11-23');
+  assert.equal(h.retrain, false);
+  const rx = prescribe('squat', { state: st({ formLogs: high }), settings: s, phase: P0, date: '2026-11-23' });
+  assert.ok(!rx.reasons.some((x) => x.includes('재훈련')));
+});

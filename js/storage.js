@@ -29,6 +29,7 @@ export function defaultState() {
       benchBest: 145,
       deadliftBest: 220,
       ohpBest: 0,
+      retrain: 'on',
       // 처방 무게 보정 (kg, 종목별 가감)
       squatAdjKg: 10,
       benchAdjKg: 0,

@@ -246,17 +246,21 @@ export function anchorLoad(an, reps, rpe, factor = 1) {
   return anchorAt(an, reps) * (pctOf(reps, rpe) / pctOf(reps, 8)) * factor;
 }
 
-/** 리프트의 현재 e1RM: 최근 3세션 중앙값 (기록이 적으면 설정 1RM과 섞음). 통증 세션은 제외 */
-export function liftE1rm(lift, logs, settings, beforeDate = '9999-12-31') {
-  const an = anchorsOf(settings, lift);
-  const prior = an ? anchorE1rm(an) : Number(settings[lift + '1rm']) || 0;
+/** 날짜순 세션별 최고 e1RM (통증·변형 세션 제외) */
+function recentE1rms(lift, logs, beforeDate) {
   const byDate = {};
   for (const l of logs) {
     if (l.lift !== lift || l.date >= beforeDate || l.pain) continue;
     const e = logE1rm(l);
     if (e) byDate[l.date] = Math.max(byDate[l.date] || 0, e);
   }
-  const vals = Object.entries(byDate).sort(([a], [b]) => a.localeCompare(b)).map(([, v]) => v).slice(-3);
+  return Object.entries(byDate).sort(([a], [b]) => a.localeCompare(b)).map(([, v]) => v);
+}
+/** 리프트의 현재 e1RM: 최근 3세션 중앙값 (기록이 적으면 설정 1RM과 섞음). 통증 세션은 제외 */
+function baseE1rm(lift, logs, settings, beforeDate) {
+  const an = anchorsOf(settings, lift);
+  const prior = an ? anchorE1rm(an) : Number(settings[lift + '1rm']) || 0;
+  const vals = recentE1rms(lift, logs, beforeDate).slice(-3);
   if (!vals.length) return { e1rm: prior, source: '설정 1RM', n: 0 };
   if (vals.length < 3 && prior) {
     const all = [...vals, prior];
@@ -264,6 +268,23 @@ export function liftE1rm(lift, logs, settings, beforeDate = '9999-12-31') {
   }
   const s = [...vals].sort((a, b) => a - b);
   return { e1rm: s[Math.floor(s.length / 2)], source: `최근 ${vals.length}세션`, n: vals.length };
+}
+
+// 재훈련 모드: 예전 최고 기록(설정)의 90% 미만이면 근육 기억을 믿고 빠르게 회복.
+// 3세션 중앙값 대신 최근 2세션 중 좋은 값을 쓰되 90% 지점을 넘기지 않음 (마지막 10%는 일반 속도)
+export const RETRAIN_END = 0.9;
+export function retrainOf(lift, settings) {
+  const best = Number(settings?.[lift + 'Best']) || 0;
+  return best > 0 && settings?.retrain !== 'off' ? best : 0;
+}
+export function liftE1rm(lift, logs, settings, beforeDate = '9999-12-31') {
+  const base = baseE1rm(lift, logs, settings, beforeDate);
+  const best = retrainOf(lift, settings);
+  if (!best || !base.n || base.e1rm >= best * RETRAIN_END) return { ...base, retrain: false };
+  const recent = recentE1rms(lift, logs, beforeDate).slice(-2);
+  const fast = Math.min(Math.max(...recent), best * RETRAIN_END);
+  if (fast <= base.e1rm) return { ...base, retrain: true, best };
+  return { e1rm: fast, source: `재훈련: 최근 ${recent.length}세션 중 최고`, n: base.n, retrain: true, best };
 }
 
 export function readinessOf(checkin) {
@@ -319,7 +340,7 @@ export function prescribe(lift, ctx) {
   const logs = state.formLogs || [];
   const reasons = [];
   const cues = [];
-  const { e1rm, source } = liftE1rm(lift, logs, settings, date);
+  const { e1rm, source, retrain, best } = liftE1rm(lift, logs, settings, date);
   const step = plateStep(settings);
   const rnd = (kg) => roundLoad(kg, step);
   // 기준 무게가 있으면 표준 % 대신 그 곡선으로 무게 결정. 기록이 쌓여 e1RM이 오르면 같은 비율로 상승
@@ -419,6 +440,28 @@ export function prescribe(lift, ctx) {
     while (n > 1 && (an ? anchorLoad(an, n, r, growth) : e1rm * pctOf(n, r)) < load * 0.985) n--;
     return n;
   };
+  // 재훈련 모드 추가 증량: 지난 세션이 목표 RPE 이하였고 자세가 좋았으면 한 단위 더.
+  // 지난 세션이 힘들었거나(RPE 목표+1↑) 자세가 무너졌거나 통증·컨디션 저하·러닝 피로가 있으면 일반 속도
+  if (retrain && !ctx.secondary && !phase.deload && !painSwap && prev) {
+    const actual = Number(prev.rpe) || (prev.stats?.rir != null ? 10 - prev.stats.rir : null);
+    const target = prev.target?.rpe || 8;
+    const pct = Math.round((e1rm / best) * 100);
+    const formOK = (prev.score ?? 100) >= 80 && !prev.stats?.breakdown && !Object.keys(prevFlags || {}).some((k) => k !== 'sticking' && prevFlags[k] >= 2);
+    const stop = !actual ? '지난 세션 RPE 기록 없음'
+      : actual >= target + 1 ? `지난 세션이 힘들었음 (RPE ${actual} / 목표 ${target})`
+      : !formOK ? '지난 세션 자세가 흔들림'
+      : ready != null && ready < 3 ? '오늘 컨디션 낮음'
+      : (lift === 'squat' || lift === 'deadlift') && ctx.hardRunYesterday ? '어제 강한 러닝'
+      : actual > target ? `지난 세션 RPE ${actual}가 목표 ${target}보다 높음`
+      : null;
+    if (!stop) {
+      kg = rnd(kg + step);
+      backKg = Math.min(rnd(backKg + step), kg - step);
+      reasons.push(`재훈련 모드 (이전 최고 ${best}kg의 ${pct}%): 지난 세션이 목표 이하·자세 좋음 → +${step}kg. 이전 최고의 90%부터 일반 속도`);
+    } else {
+      reasons.push(`재훈련 모드 (이전 최고 ${best}kg의 ${pct}%): 추가 증량 보류 (${stop})`);
+    }
+  }
   // 처방 무게 보정 (설정, 예: 스쿼트 +10kg): 계산된 무게가 체감보다 가벼울 때 종목별로 일정량 가감
   const adj = Number(settings[lift + 'AdjKg']) || 0;
   if (adj && !painSwap) {
