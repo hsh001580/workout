@@ -36,7 +36,7 @@ export function defaultState() {
       deadliftAdjKg: 0,
       ohpAdjKg: 0,
       tmPercent: 90,
-      minPlate: 2.5, // 가장 작은 원판 (한쪽, kg) → 무게 단위 = ×2
+      minPlate: 1.25, // 가장 작은 원판 (한쪽, kg) → 무게 단위 = ×2
       weeklyKm: 20, // 가민 기록이 없을 때만 사용
       fiveK: '25:00',
       hrMax: 190,
@@ -60,6 +60,15 @@ export function defaultState() {
       restingHr: null,
     },
   };
+}
+
+// 일회성 설정 변경 (이미 저장된 설정에도 적용). 바뀌었으면 true
+// plateRev 2: 1.25kg 원판 구매 → 무게 단위 2.5kg
+export function migrateSettings(s) {
+  if (!s || s.plateRev >= 2) return false;
+  s.minPlate = 1.25;
+  s.plateRev = 2;
+  return true;
 }
 
 export function load() {

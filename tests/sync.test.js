@@ -73,11 +73,21 @@ test('암호화 → 같은 비밀번호로만 복호화', async () => {
   await assert.rejects(decrypt(enc, 'nope'));
 });
 
-test('옛 설정(최소 원판 항목 없음)이 동기화돼 와도 무게는 5kg 단위', async () => {
+test('옛 설정(최소 원판 항목 없음)이 동기화돼 와도 무게는 2.5kg 단위', async () => {
   const { prescribe, phaseAt } = await import('../js/coach.js');
   const old = { squat1rm: 152, bench1rm: 97, deadlift1rm: 187, ohp1rm: 63, startDate: '2026-11-02' }; // minPlate 없음
   for (const lift of ['squat', 'bench', 'deadlift', 'ohp']) {
     const r = prescribe(lift, { state: { formLogs: [], coach: {} }, settings: old, phase: phaseAt(0, {}), date: '2026-12-01' });
-    assert.equal(r.kg % 5, 0, `${lift} ${r.kg}`);
+    assert.equal(r.kg % 2.5, 0, `${lift} ${r.kg}`);
   }
+});
+
+test('1.25kg 원판 반영: 저장된 설정(2.5kg)도 한 번만 1.25kg로 바뀌고, 이후 사용자가 바꾼 값은 유지', async () => {
+  const { migrateSettings } = await import('../js/storage.js');
+  const s = { minPlate: 2.5 };
+  assert.equal(migrateSettings(s), true);
+  assert.equal(s.minPlate, 1.25);
+  s.minPlate = 2.5;
+  assert.equal(migrateSettings(s), false);
+  assert.equal(s.minPlate, 2.5);
 });

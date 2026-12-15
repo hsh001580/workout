@@ -1,4 +1,4 @@
-import { load, save, todayISO, uid, defaultState } from './storage.js';
+import { load, save, todayISO, uid, defaultState, migrateSettings } from './storage.js';
 import { buildWeek, weekIndex, sessionFor, fmtPace, fmtDuration, parseTime } from './program.js';
 import { CHECKLIST, checklistScore, LIFT_LABEL } from './form-analysis.js';
 import { evaluateForm, VIEWS } from './form-eval.js';
@@ -12,6 +12,7 @@ import { e1rmTrend, rpeTrend, aerobicTrend, weeklyLoad, LIFTS } from './trends.j
 import { liftE1rm, fatigueSignals, phaseAt, prescribe, LIFT_KO, garminCheckin, readinessOf } from './coach.js';
 
 const state = load();
+if (migrateSettings(state.settings)) save(state);
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const scoreClass = (s) => (s >= 85 ? 's-good' : s >= 65 ? 's-warn' : 's-bad');
@@ -48,6 +49,7 @@ async function runSync(manual) {
         Object.assign(state, r.state);
         // 다른 기기의 옛 설정에 없는 항목(새로 생긴 설정)은 기본값으로 채움
         state.settings = { ...defaultState().settings, ...state.settings };
+        migrateSettings(state.settings);
         save(state);
         rerenderActive();
         // 설정 탭을 보고 있으면 입력란도 갱신 (옛 값으로 다시 저장해 덮어쓰는 것 방지)
