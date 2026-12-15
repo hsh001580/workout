@@ -46,6 +46,13 @@ export const LIFT_SCHEME = {
 
   // 오버헤드프레스: 작은 근육군이라 고반복·낮은 RPE로는 자극이 부족 → 탑세트를 무겁게(RPE 8~9),
   // 볼륨은 백오프와 등+팔 날의 2회차(주 2회)로 확보. 백오프 감량도 작게(5%)
+  // 벤치: 볼륨 없이 스트렝스만 (저반복 탑세트 + 같은 반복의 무거운 세트 몇 개, 고반복 백오프 없음)
+  bench: {
+    acc: { reps: [3, 3, 3], rpe: [8, 8, 8.5], back: [2, 3, 3], backReps: [3, 3, 3], drop: 0.05 },
+    int: { reps: [2, 2, 2], rpe: [8, 8.5, 9], back: [2, 2, 2], backReps: [2, 2, 2], drop: 0.05 },
+    real: { reps: [2], rpe: [9], back: [1], backReps: [2], drop: 0.07 },
+    deload: { reps: [3], back: [1], backReps: [3], drop: 0.1 },
+  },
   // 주 2회 파동형: A일 = 스트렝스(저반복·무겁게), C일 = 볼륨(5회·가볍게, SECONDARY_SCHEME)
   // 스트렝스 날은 볼륨 날보다 항상 무겁게 (예: 기준 6회 60·3회 70 → 3회 70 + 4회 65 / 볼륨 날 5회 60)
   ohp: {
@@ -55,7 +62,7 @@ export const LIFT_SCHEME = {
     deload: { reps: [3], back: [2], backReps: [3], drop: 0.1 },
   },
 };
-const LIFT_CAP = { deadlift: { reps: 3, backReps: 3, backSets: 4 } };
+const LIFT_CAP = { deadlift: { reps: 3, backReps: 3, backSets: 4 }, bench: { reps: 3, backReps: 3, backSets: 3 } };
 
 const BLOCK_WEEKS = BLOCK.flatMap((b, bi) => b.reps.map((_, wi) => ({ bi, wi })));
 
@@ -268,7 +275,8 @@ export function readinessOf(checkin) {
 /** 피로 신호 (최근 10일) → 2점 이상이면 디로드 권장 */
 export function fatigueSignals(state, today, runAcwr = null) {
   const logs = state.formLogs.filter((l) => { const d = daysBetween(l.date, today); return d >= 0 && d <= 10; });
-  const sig = [];
+  const sig = []; // 수행·주관 신호 (실제로 들어 본 결과, 직접 입력한 컨디션)
+  const bio = []; // 생체 신호 (가민 HRV·레디니스·심박, 러닝 부하) — 한 가지 출처라 묶어서 1개로 셈
   const over = logs.filter((l) => l.target?.rpe && Number(l.rpe) - l.target.rpe >= 1).length;
   if (over >= 2) sig.push(`목표보다 RPE가 1 이상 높았던 세션 ${over}회`);
   const pains = logs.filter((l) => l.pain).length;
@@ -287,13 +295,16 @@ export function fatigueSignals(state, today, runAcwr = null) {
     const d = new Date(today + 'T12:00:00');
     d.setDate(d.getDate() - i);
     const iso = d.toISOString().slice(0, 10);
-    const c = state.checkins?.[iso] || garminCheckin(state.garmin?.data?.daily?.[iso]);
-    if (c) recent.push(readinessOf(c));
+    const manual = state.checkins?.[iso];
+    if (manual) recent.push(readinessOf(manual));
   }
-  if (recent.length >= 2 && recent.reduce((a, b) => a + b, 0) / recent.length <= 2.3) sig.push('최근 컨디션 평균이 낮음');
-  if (runAcwr && runAcwr > 1.5) sig.push(`러닝 부하 급증 (ACWR ${runAcwr.toFixed(2)})`);
-  sig.push(...garminFatigue(state.garmin?.data?.daily, state.garmin?.data?.profile, today));
-  return { score: sig.length, signals: sig, deload: sig.length >= 2 };
+  if (recent.length >= 2 && recent.reduce((a, b) => a + b, 0) / recent.length <= 2.3) sig.push('직접 기록한 컨디션 평균이 낮음');
+  if (runAcwr && runAcwr > 1.5) bio.push(`러닝 부하 급증 (ACWR ${runAcwr.toFixed(2)})`);
+  bio.push(...garminFatigue(state.garmin?.data?.daily, state.garmin?.data?.profile, today));
+  // 자동 디로드는 실제 수행이 떨어졌거나 본인이 힘들다고 기록했을 때만.
+  // 가민 지표만 나쁜 경우(HRV·레디니스 등)는 경고만 하고 디로드는 하지 않음 (몸 상태는 본인이 더 잘 앎)
+  const counted = sig.length + (bio.length ? 1 : 0);
+  return { score: sig.length + bio.length, signals: [...sig, ...bio], perf: sig, bio, deload: sig.length >= 1 && counted >= 2 };
 }
 
 // 오늘 통증 부위가 이 리프트와 관련되는지

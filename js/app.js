@@ -139,7 +139,8 @@ function renderWeek() {
   const e1 = (l) => Math.round(liftE1rm(l, state.formLogs, state.settings).e1rm);
   const note = state.coach?.deloadNotes?.[viewWeek];
   $('#weekMeta').innerHTML = `<b>${esc(w.wave.name)}</b> · 추정 1RM 스쿼트 ${e1('squat')} / 벤치 ${e1('bench')} / 데드 ${e1('deadlift')} / OHP ${e1('ohp')}kg`
-    + `${note ? `<br>⚠ 자동 디로드 이유: ${esc(note.join(', '))}` : ''}<br>${runBasisText(w)}`;
+    + `${note ? `<br>⚠ 자동 디로드 이유: ${esc(note.join(', '))}` : ''}${w.phase?.forced ? ' <button class="link" id="cancelDeload">디로드 안 함 (컨디션 괜찮음)</button>' : ''}<br>${runBasisText(w)}`;
+  $('#cancelDeload')?.addEventListener('click', () => cancelDeload(viewWeek));
   const today = todayISO();
   $('#weekGrid').innerHTML = w.days.map((d) => {
     const iso = todayISO(d.date);
@@ -238,7 +239,8 @@ function renderToday() {
         <label>통증 부위 <select data-ck-field="pain">${['', '허리', '무릎', '고관절', '어깨', '팔꿈치', '손목'].map((v) => `<option value="${v}" ${(ck?.pain ?? '') === v ? 'selected' : ''}>${v || '없음'}</option>`).join('')}</select></label>
       </div>
       <button id="saveCheckin">${ck ? '컨디션 수정' : '컨디션 기록'}</button>`;
-  const fatigueHTML = fat.score ? `<ul class="fb">${fat.signals.map((x) => `<li class="warn">피로 신호: ${esc(x)}</li>`).join('')}${fat.deload ? '<li class="bad">피로가 누적되어 디로드가 자동 배치됩니다 (주간 프로그램 확인)</li>' : ''}</ul>` : '';
+  const forcedNow = w.phase?.forced;
+  const fatigueHTML = fat.score || forcedNow ? `<ul class="fb">${fat.signals.map((x) => `<li class="warn">피로 신호: ${esc(x)}</li>`).join('')}${fat.bio?.length && !fat.perf?.length ? '<li class="info">가민 지표만 나쁨: 실제 수행·컨디션이 괜찮으면 디로드 없이 평소대로 (경고만)</li>' : ''}${forcedNow ? `<li class="bad">이번 주는 피로 누적으로 디로드가 자동 배치됨. 괜찮다면 <button class="link" id="cancelDeloadToday">디로드 안 함</button></li>` : fat.deload ? '<li class="bad">피로가 누적되어 디로드가 자동 배치됩니다 (주간 프로그램 확인)</li>' : ''}</ul>` : '';
   const checkinCard = ck
     ? `<details class="card"><summary><b>오늘 컨디션</b>${ck.source === 'garmin' ? ' <span class="badge s-good">가민 자동</span>' : ''} 준비도 ${ready}/5 · 수면 ${ck.sleep} · 에너지 ${ck.energy} · 근육통 ${ck.soreness}${ck.pain ? ` · ${esc(ck.pain)} 통증` : ''} <span class="muted">(눌러서 ${ck.source === 'garmin' ? '근육통·통증 직접 입력' : '수정'})</span></summary>${checkinBody}</details>${garminCard(gToday)}${fatigueHTML ? `<div class="card">${fatigueHTML}</div>` : ''}`
     : `<div class="card"><h2>오늘 컨디션</h2><p class="muted">훈련 전에 기록하면 오늘 처방(강도·세트 수)이 자동 조정됩니다. 가민 수면·레디니스가 동기화되면 자동으로 채워집니다.</p>${checkinBody}${fatigueHTML}</div>`;
@@ -258,6 +260,7 @@ function renderToday() {
     </div>` : ''}
   `;
   bindDone($('#tab-today'));
+  $('#cancelDeloadToday')?.addEventListener('click', () => cancelDeload(wIdx));
   const toggle = (key, iso, on) => {
     const list = new Set(state.coach[key] || []);
     if (on) list.add(iso); else list.delete(iso);
@@ -828,15 +831,36 @@ function nextSessionPreview(lift) {
 }
 
 // 피로 신호가 쌓이면 디로드를 앞당김 (최근 3주 안에 디로드가 없을 때만)
+// 자동 디로드 취소: 그 주를 정상 블록으로 되돌리고, 같은 주에 다시 자동 배치하지 않음
+function cancelDeload(week) {
+  if (!confirm('이번 주 디로드를 취소하고 원래 계획대로 할까요? (컨디션이 괜찮을 때)')) return;
+  state.coach.deloadWeeks = (state.coach.deloadWeeks || []).filter((x) => x !== week);
+  delete state.coach.deloadNotes?.[week];
+  state.coach.deloadSkip = [...new Set([...(state.coach.deloadSkip || []), week])];
+  persist();
+  rerenderActive();
+  if (document.querySelector('.tabs button.active')?.dataset.tab === 'program') renderWeek();
+}
+
 function applyAutoDeload() {
   const today = todayISO();
   const w = weekIndex(state.settings.startDate);
   state.coach = state.coach || {};
   state.coach.deloadWeeks = state.coach.deloadWeeks || [];
   state.coach.deloadNotes = state.coach.deloadNotes || {};
+  state.coach.deloadSkip = state.coach.deloadSkip || [];
   const f = fatigueSignals(state, today, stats()?.acwr);
-  if (!f.deload) return;
-  const target = f.score >= 3 ? w : w + 1;
+  if (!f.deload) {
+    // 이번 주·다음 주에 자동으로 넣었던 디로드가 지금 기준(수행 저하 근거 필요)으로는 필요 없으면 해제
+    const drop = state.coach.deloadWeeks.filter((x) => x >= w);
+    if (drop.length) {
+      state.coach.deloadWeeks = state.coach.deloadWeeks.filter((x) => x < w);
+      drop.forEach((x) => delete state.coach.deloadNotes[x]);
+    }
+    return;
+  }
+  const target = f.perf.length >= 2 ? w : w + 1;
+  if (state.coach.deloadSkip.includes(target)) return; // 사용자가 '디로드 안 함'을 고른 주
   for (let k = target - 3; k <= target; k++) if (phaseAt(k, state.coach)?.deload) return;
   state.coach.deloadWeeks.push(target);
   state.coach.deloadNotes[target] = f.signals;

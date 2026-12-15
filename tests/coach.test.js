@@ -140,8 +140,13 @@ test('가민 피로 신호: HRV 불균형, 레디니스 저하, 안정시 심박
   });
   const sig = garminFatigue(daily, { trainingStatus: 'OVERREACHING_1' }, '2026-11-24');
   assert.equal(sig.length, 4, JSON.stringify(sig));
+  // 가민 지표만 나쁘면 경고만, 디로드는 안 함 (실제 수행이 괜찮을 수 있음)
   const f = fatigueSignals(st({ garmin: { data: { daily, profile: {} } } }), '2026-11-24');
-  assert.ok(f.deload);
+  assert.ok(f.score >= 3 && !f.deload, JSON.stringify(f));
+  // 수행 저하(목표보다 RPE 1 이상 높음) 근거가 더해지면 디로드
+  const over = [1, 2].map((i) => ({ id: 'x' + i, lift: 'squat', date: `2026-11-2${i}`, weight: 100, reps: 5, rpe: 9.5, target: { rpe: 8 }, issues: [] }));
+  const f2 = fatigueSignals(st({ formLogs: over, garmin: { data: { daily, profile: {} } } }), '2026-11-24');
+  assert.ok(f2.deload, JSON.stringify(f2));
   assert.equal(garminFatigue({}, {}, '2026-11-24').length, 0);
 });
 
@@ -286,5 +291,13 @@ test('오버헤드프레스 스트렝스 날은 볼륨 날보다 항상 무겁�
       assert.equal(vol.reps, 5);
       assert.ok(vol.kg >= 60);
     }
+  }
+});
+
+test('벤치는 스트렝스만: 세트당 3회 이하, 고반복 백오프 없음', async () => {
+  const { prescribe, phaseAt } = await import('../js/coach.js');
+  for (let w = 0; w < 8; w++) {
+    const r = prescribe('bench', { state: { formLogs: [], coach: {} }, settings: { ...settings, minPlate: 2.5 }, phase: phaseAt(w, {}), date: '2026-12-15' });
+    assert.ok(r.reps <= 3 && (r.backoff?.reps ?? 0) <= 3 && (r.backoff?.sets ?? 0) <= 3, `w${w} ${r.reps} ${JSON.stringify(r.backoff)}`);
   }
 });
