@@ -270,14 +270,48 @@ function baseE1rm(lift, logs, settings, beforeDate) {
   return { e1rm: s[Math.floor(s.length / 2)], source: `최근 ${vals.length}세션`, n: vals.length };
 }
 
+// 주당 추정 1RM 상승 상한 (이전 최고 대비 %, 없으면 현재 추정 1RM 대비).
+// [이전 최고 90% 미만, 이상]. 벤치·OHP는 상체라 근육량이 적고 5kg 단위가 상대적으로 커서 더 천천히.
+// 예: 스쿼트 180 → 주당 2.7kg, 데드 220 → 3.3kg, 벤치 145 → 1.45kg (90% 미만 구간)
+export const GROWTH_CAP = { squat: [0.015, 0.0075], deadlift: [0.015, 0.0075], bench: [0.01, 0.005], ohp: [0.01, 0.005] };
+export function growthCapKg(lift, settings, e1rm) {
+  const best = Number(settings?.[lift + 'Best']) || 0;
+  const [lo, hi] = GROWTH_CAP[lift] || [0.01, 0.005];
+  return (best || e1rm) * (best && e1rm < best * RETRAIN_END ? lo : hi);
+}
+const nextDay = (iso) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
+
+/** 리프트의 현재 e1RM. 기록 기반 추정치(재훈련 모드 포함)를 세션마다 따라가되
+ *  주당 상승 폭을 GROWTH_CAP으로 제한 (좋은 하루 한 번에 처방이 튀지 않게). 하락은 그대로 반영 */
+export function liftE1rm(lift, logs, settings, beforeDate = '9999-12-31') {
+  const raw = rawE1rm(lift, logs, settings, beforeDate);
+  if (!raw.n) return raw;
+  // 처음 3세션은 보정 구간(설정 1RM이 실제와 다를 수 있음): 상한 없이 기록을 그대로 따라감
+  const all = [...new Set(logs.filter((l) => l.lift === lift && l.date < beforeDate && !l.pain && logE1rm(l)).map((l) => l.date))].sort();
+  if (all.length <= 3) return raw;
+  const dates = all.slice(Math.max(2, all.length - 16));
+  let cap = null;
+  let prev = null;
+  for (const d of dates) {
+    const v = d === dates.at(-1) ? raw.e1rm : rawE1rm(lift, logs, settings, nextDay(d)).e1rm;
+    cap = cap == null ? v : Math.min(v, cap + (growthCapKg(lift, settings, cap) * daysBetween(prev, d)) / 7);
+    prev = d;
+  }
+  if (cap >= raw.e1rm - 1e-9) return raw;
+  const best = retrainOf(lift, settings);
+  return { ...raw, e1rm: cap, source: `${raw.source} · 주당 상승 상한`, capped: true, uncapped: raw.e1rm, retrain: !!best && cap < best * RETRAIN_END, best: best || undefined };
+}
+
 // 재훈련 모드: 예전 최고 기록(설정)의 90% 미만이면 근육 기억을 믿고 빠르게 회복.
 // 3세션 중앙값 대신 최근 2세션 중 좋은 값을 쓰되 90% 지점을 넘기지 않음 (마지막 10%는 일반 속도)
 export const RETRAIN_END = 0.9;
+// 세션 단위 추가 +1단위는 하체 큰 근육만 (벤치·OHP는 5kg가 상대적으로 커서 추정 1RM 갱신으로만 상승)
+const BUMP_LIFTS = ['squat', 'deadlift'];
 export function retrainOf(lift, settings) {
   const best = Number(settings?.[lift + 'Best']) || 0;
   return best > 0 && settings?.retrain !== 'off' ? best : 0;
 }
-export function liftE1rm(lift, logs, settings, beforeDate = '9999-12-31') {
+function rawE1rm(lift, logs, settings, beforeDate) {
   const base = baseE1rm(lift, logs, settings, beforeDate);
   const best = retrainOf(lift, settings);
   if (!best || !base.n || base.e1rm >= best * RETRAIN_END) return { ...base, retrain: false };
@@ -442,7 +476,12 @@ export function prescribe(lift, ctx) {
   };
   // 재훈련 모드 추가 증량: 지난 세션이 목표 RPE 이하였고 자세가 좋았으면 한 단위 더.
   // 지난 세션이 힘들었거나(RPE 목표+1↑) 자세가 무너졌거나 통증·컨디션 저하·러닝 피로가 있으면 일반 속도
-  if (retrain && !ctx.secondary && !phase.deload && !painSwap && prev) {
+  if (retrain && !ctx.secondary && !phase.deload && !painSwap) {
+    const wk = growthCapKg(lift, settings, e1rm);
+    const eta = Math.max(1, Math.ceil((best * RETRAIN_END - e1rm) / wk));
+    reasons.push(`재훈련 목표: 이전 최고 ${best}kg의 90%(${Math.round(best * RETRAIN_END)}kg)까지 최소 약 ${eta}주 (추정 1RM 주당 최대 +${wk.toFixed(1)}kg)`);
+  }
+  if (retrain && BUMP_LIFTS.includes(lift) && !ctx.secondary && !phase.deload && !painSwap && prev) {
     const actual = Number(prev.rpe) || (prev.stats?.rir != null ? 10 - prev.stats.rir : null);
     const target = prev.target?.rpe || 8;
     const pct = Math.round((e1rm / best) * 100);
@@ -463,7 +502,10 @@ export function prescribe(lift, ctx) {
     }
   }
   // 처방 무게 보정 (설정, 예: 스쿼트 +10kg): 계산된 무게가 체감보다 가벼울 때 종목별로 일정량 가감
-  const adj = Number(settings[lift + 'AdjKg']) || 0;
+  // 보정은 기록이 적어 앱이 무게를 모를 때만: 기록 3세션 이상이면 기록이 무게를 결정
+  const setAdj = Number(settings[lift + 'AdjKg']) || 0;
+  const adj = setAdj && recentE1rms(lift, logs, date).length >= 3 ? 0 : setAdj;
+  if (setAdj && !adj && !ctx.secondary) reasons.push(`기록 3세션 이상 → 설정 보정 ${setAdj > 0 ? '+' : ''}${setAdj}kg 해제 (기록 기준으로 처방)`);
   if (adj && !painSwap) {
     kg = rnd(kg + adj);
     backKg = Math.min(rnd(backKg + adj), kg - step);

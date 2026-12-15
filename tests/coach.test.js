@@ -313,7 +313,7 @@ test('재훈련 모드: 이전 최고 90% 미만이면 최근 2세션 중 좋은
   const fast = liftE1rm('squat', logs, s, '2026-11-23');
   assert.ok(fast.retrain);
   assert.ok(fast.e1rm > normal.e1rm, `${fast.e1rm} > ${normal.e1rm}`);
-  assert.ok(Math.abs(fast.e1rm - e1rmOf(125, 3, 7.5)) < 1e-9);
+  assert.ok(Math.abs((fast.uncapped ?? fast.e1rm) - e1rmOf(125, 3, 7.5)) < 1e-9);
   const ctx = (set, extra = {}) => ({ state: st({ formLogs: logs }), settings: set, phase: P0, date: '2026-11-23', ...extra });
   const off = prescribe('squat', ctx({ ...s, retrain: 'off' }));
   const on = prescribe('squat', ctx(s));
@@ -346,4 +346,29 @@ test('재훈련 모드: 이전 최고의 90%를 넘지 않고, 넘으면 일반 
   assert.equal(h.retrain, false);
   const rx = prescribe('squat', { state: st({ formLogs: high }), settings: s, phase: P0, date: '2026-11-23' });
   assert.ok(!rx.reasons.some((x) => x.includes('재훈련')));
+});
+
+test('주당 상승 상한: 처음 3세션 보정 후 벤치 추정 1RM이 주당 이전 최고의 1%를 넘지 않음, 추가 +5kg 없음', () => {
+  const s = { ...settings, minPlate: 2.5, benchBest: 145 };
+  const logs = [
+    ['2026-10-01', 100], ['2026-10-05', 100], ['2026-10-09', 100], ['2026-10-13', 120], ['2026-10-17', 125],
+  ].map(([date, w]) => ({ lift: 'bench', date, weight: w, reps: 3, rpe: 8, score: 90, target: { rpe: 8 } }));
+  const r = liftE1rm('bench', logs, s, '2026-10-20');
+  assert.ok(r.capped);
+  const base = e1rmOf(100, 3, 8);
+  assert.ok(r.e1rm <= base + (1.45 * 8) / 7 + 1e-3, `${r.e1rm}`);
+  const rx = prescribe('bench', { state: st({ formLogs: logs }), settings: s, phase: P0, date: '2026-10-20' });
+  assert.ok(!rx.reasons.some((x) => x.includes('+5kg')));
+  assert.ok(rx.reasons.some((x) => x.includes('재훈련 목표')));
+  const early = liftE1rm('bench', logs.slice(0, 3), s, '2026-10-20');
+  assert.ok(!early.capped);
+});
+
+test('처방 보정(+10kg)은 기록 3세션 이상이면 해제', () => {
+  const s = { ...settings, minPlate: 2.5, squatAdjKg: 10 };
+  const logs = ['2026-11-10', '2026-11-14', '2026-11-18'].map((date) => ({ lift: 'squat', date, weight: 120, reps: 5, rpe: 8, score: 90, target: { rpe: 8 } }));
+  const two = prescribe('squat', { state: st({ formLogs: logs.slice(0, 2) }), settings: s, phase: P0, date: '2026-11-23' });
+  const three = prescribe('squat', { state: st({ formLogs: logs }), settings: s, phase: P0, date: '2026-11-23' });
+  assert.ok(two.reasons.some((x) => x.includes('설정 보정 +10kg 적용')));
+  assert.ok(three.reasons.some((x) => x.includes('보정 +10kg 해제')));
 });
