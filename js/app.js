@@ -4,7 +4,7 @@ import { CHECKLIST, checklistScore, LIFT_LABEL } from './form-analysis.js';
 import { evaluateForm, VIEWS } from './form-eval.js';
 import { getThresholds, PRESETS, THRESHOLD_META } from './thresholds.js';
 import { estimate1RM } from './bar-analysis.js';
-import { evaluateRun, runStats, RUN_TYPES, hrFitness, predictTime } from './run-analysis.js';
+import { evaluateRun, runStats, RUN_TYPES, hrFitness, predictTime, hrPaces } from './run-analysis.js';
 import { fetchGarmin, toRunLog } from './garmin.js';
 import { importGarminFile, isSameRun } from './garmin-import.js';
 import { syncOnce, loadSyncConf, saveSyncConf } from './sync.js';
@@ -76,7 +76,7 @@ const stats = (date = new Date()) => {
   if (hf) {
     const t = Math.round(predictTime(hf.vo2, 5000));
     s.hrVo2 = hf.vo2;
-    if (!s.fiveKSec || t > s.fiveKSec) { s.fiveKSec = t; s.vo2 = hf.vo2; s.vo2Source = `최근 러닝 ${hf.n}회 페이스·심박`; }
+    if (!s.fiveKSec || t > s.fiveKSec) { s.fiveKSec = t; s.vo2 = hf.vo2; s.vo2Source = `최근 러닝 ${hf.n}회 페이스·심박`; s.paces = hrPaces(hf.vo2); }
   }
   return s;
 };

@@ -126,7 +126,10 @@ export function evaluateRun(run, settings, history = [], nextSession = null) {
   const chronicRuns = within(28);
   let acwr = null;
   const oldest = history.length ? Math.min(...history.map((h) => new Date(h.date + 'T12:00:00'))) : now;
-  if ((now - oldest) / 86400000 >= 14) {
+  const chronicKm = chronicRuns.reduce((a, h) => a + Number(h.distanceKm || 0), 0) / 4;
+  if ((now - oldest) / 86400000 >= 14 && (chronicRuns.length < 4 || chronicKm < 5)) {
+    out.push(item('info', `복귀 초기라 최근 4주 기준 부하가 작아 급성/만성 부하비는 의미가 없습니다. 지금은 주 4회 짧게, 매주 거리 10% 이내로만 늘리세요.`));
+  } else if ((now - oldest) / 86400000 >= 14) {
     const chronic = (chronicRuns.reduce((a, h) => a + (h.result?.load || 0), 0) + load) / 4;
     acwr = chronic ? acute / chronic : null;
     if (acwr > 1.5) { score -= 10; out.push(item('bad', `급성/만성 부하비 ${acwr.toFixed(2)}: 부상 위험 구간. 이번 주 러닝 거리를 줄이세요.`)); }
@@ -197,7 +200,7 @@ export function hrFitness(runLogs, settings = {}, today = new Date(), days = 21)
   const est = runLogs
     .filter((r) => {
       const ago = (day0 - new Date(r.date + 'T12:00:00')) / 86400000;
-      return ago >= 0 && ago < days && Number(r.avgHr) > 0 && Number(r.distanceKm) >= 2 && parseTime(r.duration) >= 600;
+      return ago >= 0 && ago < days && Number(r.avgHr) > 0 && Number(r.distanceKm) >= 1 && parseTime(r.duration) >= 300;
     })
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 5)
@@ -211,6 +214,20 @@ export function hrFitness(runLogs, settings = {}, today = new Date(), days = 21)
   if (!est.length) return null;
   const sorted = [...est].sort((a, b) => a - b);
   return { vo2: sorted[Math.floor(sorted.length / 2)], n: est.length };
+}
+
+// 같은 모델로 목표 심박 예비량(HRR)에서의 페이스(초/km): 산소 소비량 = 3.5 + HRR×(VO2max−3.5) → 속도 역산
+export function paceAtHrr(vo2, hrr) {
+  const c = 3.5 + hrr * (vo2 - 3.5);
+  const a = 0.000104;
+  const b = 0.182258;
+  const v = (-b + Math.sqrt(b * b + 4 * a * (c + 4.6))) / (2 * a); // m/min
+  return 60000 / v;
+}
+/** 심박 기반 훈련 페이스 (복귀기: 페이스보다 심박이 정확). 이지·롱 = Z2(HRR 60~70%) */
+export function hrPaces(vo2) {
+  const p = (h) => Math.round(paceAtHrr(vo2, h));
+  return { easy: [p(0.7), p(0.6)], long: [p(0.72), p(0.62)], threshold: p(0.86), interval: p(0.95), race5k: Math.round(predictTime(vo2, 5000) / 5) };
 }
 
 export function runStats(runLogs, today = new Date(), garminVo2 = null) {

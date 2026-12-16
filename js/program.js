@@ -217,7 +217,7 @@ export function buildWeek(settings, weekIdx = 0, stats = null, coach = null) {
   for (const l of Object.keys(inc)) tm[l] = Number(settings[l + '1rm'] || 0) * tmPct + inc[l] * cycle;
 
   const fiveK = stats?.fiveKSec || settings.fiveK;
-  const pc = paces(fiveK);
+  const pc = stats?.paces || paces(fiveK); // 심박 기반 페이스(복귀기)가 있으면 우선
   const baseKm = stats?.baseKm || Number(settings.weeklyKm) || 20;
   let weeklyKm = Math.round(baseKm * wave.runMul * 2) / 2;
 
@@ -303,6 +303,12 @@ export function buildWeek(settings, weekIdx = 0, stats = null, coach = null) {
     const run = buildRun(p.kind, kmOf[p.i], wave, pc);
     // 4일 로테이션상 피할 수 없을 때: 하체 전날 롱 런은 빌드업 없이 완전 이지
     if (p.kind === 'long' && LEG(days[p.i].nextKey)) run.detail = `${kmOf[p.i]}km 완전 이지 (내일 하체: 마지막 빌드업 생략, 심박 Z2 유지)`;
+    // 이지·롱: 목표 심박 범위 표시 (페이스보다 심박 우선, 복귀기엔 넘으면 걷기 섞기)
+    if (p.kind !== 'quality') {
+      const mx = Number(settings.hrMax) || 190;
+      const rs = Number(settings.hrRest) || 60;
+      run.detail += ` · 심박 ${Math.round(rs + 0.6 * (mx - rs))}~${Math.round(rs + 0.7 * (mx - rs))}${comeback ? ' (넘으면 30초~1분 걷고 다시)' : ''}`;
+    }
     days[p.i].items.push({ type: 'run', ...run });
   });
   days.forEach((d) => { d.rest = d.items.length === 0; });

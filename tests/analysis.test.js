@@ -241,3 +241,12 @@ test('심박 기반 현재 체력: 같은 페이스라도 심박이 높으면 �
   assert.ok(t > 26 && t < 34, String(t));
   assert.equal(hrFitness([{ date: '2026-11-01', distanceKm: 5, duration: '30:00', avgHr: 150 }], st, today), null); // 3주 지난 기록은 안 씀
 });
+
+test('심박 기반 페이스: 실제로 뛴 심박에서의 페이스가 그대로 재현되고, 1km대 짧은 러닝도 반영', async () => {
+  const { hrFitness, paceAtHrr } = await import('../js/run-analysis.js');
+  const st = { hrMax: 205, hrRest: 55 };
+  const f = hrFitness([{ date: '2026-12-15', distanceKm: 1.2, duration: '9:51', avgHr: 158 }], st, new Date('2026-12-16T12:00:00'));
+  assert.ok(f, '1.2km·9분대 러닝도 사용');
+  const hrr = (158 - 55) / (205 - 55);
+  assert.ok(Math.abs(paceAtHrr(f.vo2, hrr) - 591 / 1.2) < 2); // 7:54/km
+});
