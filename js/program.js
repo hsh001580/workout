@@ -302,7 +302,8 @@ export function buildWeek(settings, weekIdx = 0, stats = null, coach = null) {
   placed.forEach((p) => {
     const run = buildRun(p.kind, kmOf[p.i], wave, pc);
     // 4일 로테이션상 피할 수 없을 때: 하체 전날 롱 런은 빌드업 없이 완전 이지
-    if (p.kind === 'long' && LEG(days[p.i].nextKey)) run.detail = `${kmOf[p.i]}km 완전 이지 (내일 하체: 마지막 빌드업 생략, 심박 Z2 유지)`;
+    if (p.kind === 'long' && comeback) run.detail = `${kmOf[p.i]}km 이지 페이스 그대로 오래 (복귀기: 마지막 빌드업 없음)`;
+    else if (p.kind === 'long' && LEG(days[p.i].nextKey)) run.detail = `${kmOf[p.i]}km 완전 이지 (내일 하체: 마지막 빌드업 생략, 심박 Z2 유지)`;
     // 이지·롱: 목표 심박 범위 표시 (페이스보다 심박 우선, 복귀기엔 넘으면 걷기 섞기)
     if (p.kind !== 'quality') {
       const mx = Number(settings.hrMax) || 190;
