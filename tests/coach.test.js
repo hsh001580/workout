@@ -14,6 +14,7 @@ function assertRunsAvoidLegs(w) {
     const hard = d.items.filter((x) => x.type === 'run' && HARD_RUN.test(x.title));
     if (!hard.length) return;
     assert.ok(!leg(d), `${d.name} 하체 날에 ${hard[0].title}`);
+    assert.ok(!leg(w.days[i + 1]) || hard.every((x) => x.title !== '롱 런'), `${d.name} 하체 전날 롱 런`);
     if (hard.some((x) => x.title !== '롱 런')) assert.ok(!leg(w.days[i + 1]), `${d.name} 하체 전날 ${hard[0].title}`);
   });
 }

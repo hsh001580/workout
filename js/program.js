@@ -140,8 +140,10 @@ function buildRun(kind, km, wave, pc) {
 //  하체 다음 날은 살짝 감점(근육통). 이지 런은 어디든 가능하되 휴식·상체 날 우선
 const LEG = (k) => k === 'A' || k === 'B';
 const PREF = {
-  quality: (r, wk, prev, next) => ({ C: 3, D: 3 }[r] || 0) - (LEG(next) ? 2 : 0) - (LEG(prev) ? 0.5 : 0),
-  long: (r, wk, prev, next) => (({ C: 3, D: 3 }[r] || 0) ? ({ C: 3, D: 3 }[r] + (wk ? 1.5 : 0)) : 0) - (LEG(next) ? 2 : 0) - (LEG(prev) ? 0.5 : 0),
+  // 품질 런(템포·인터벌): 하체 날·하체 전날 금지
+  quality: (r, wk, prev, next) => (LEG(next) || !({ C: 1, D: 1 }[r]) ? 0 : 3 - (LEG(prev) ? 0.5 : 0)),
+  // 롱 런: 하체 날·하체 전날은 금지 (0점 = 배치 안 함)
+  long: (r, wk, prev, next) => (LEG(next) || !({ C: 1, D: 1 }[r]) ? 0 : 3 + (wk ? 1.5 : 0) - (LEG(prev) ? 0.5 : 0)),
   easy: (r, wk, prev, next) => ({ D: 4, C: 3, A: 2, B: 1 }[r] || 0) - (LEG(next) ? 0.5 : 0),
 };
 const runKeyOf = (rot) => (rot.skipped ? 'D' : rot.key);
@@ -160,6 +162,11 @@ function placeRuns(days, kinds) {
       if (s > bestScore) { bestScore = s; best = i; }
     });
     if (best >= 0) { used.add(best); placed.push({ kind, i: best }); }
+    // 롱·품질 런을 둘 날이 없으면 (남은 상체·휴식 날이 전부 하체 전날) 이지 런으로 대체 (품질은 스트라이드 추가)
+    else if (kind === 'long' || kind === 'quality') {
+      days.forEach((d, i) => { if (used.has(i)) return; const sc = PREF.easy(d.runKey, false, d.prevKey, d.nextKey); if (sc > bestScore) { bestScore = sc; best = i; } });
+      if (best >= 0) { used.add(best); placed.push({ kind: 'easy', i: best, was: kind }); }
+    }
   }
   return placed;
 }
@@ -283,7 +290,8 @@ export function buildWeek(settings, weekIdx = 0, stats = null, coach = null) {
   const comeback = stats ? (stats.count ?? 0) < 4 : !!coach?.noRecentRuns;
   if (comeback) weeklyKm = Math.min(weeklyKm, 14);
   const n = weeklyKm < 35 ? 4 : 5;
-  const kinds = comeback ? ['long', 'easy', 'easy', 'easy'] : ['quality', 'long', ...Array(n - 2).fill('easy')];
+  // 롱 런이 먼저 날을 고름 (하체 전날 금지라 둘 곳이 가장 적음), 그다음 품질 런
+  const kinds = comeback ? ['long', 'easy', 'easy', 'easy'] : ['long', 'quality', ...Array(n - 2).fill('easy')];
   const placed = placeRuns(days, kinds);
   const totalW = placed.reduce((a, p) => a + RUN_WEIGHT[p.kind], 0);
   const kmOf = {};
@@ -302,8 +310,9 @@ export function buildWeek(settings, weekIdx = 0, stats = null, coach = null) {
   placed.forEach((p) => {
     const run = buildRun(p.kind, kmOf[p.i], wave, pc);
     // 4일 로테이션상 피할 수 없을 때: 하체 전날 롱 런은 빌드업 없이 완전 이지
+    if (p.was === 'long') run.detail += ' (이번 주는 롱 런 둘 날이 모두 하체 날·하체 전날이라 이지로 대체)';
+    if (p.was === 'quality') Object.assign(run, { title: '이지 + 스트라이드', detail: `${kmOf[p.i]}km 이지 런 후 20초 스트라이드 4~6회 (이번 주는 템포·인터벌 둘 날이 하체 전날뿐이라 다리 부담 적게)` });
     if (p.kind === 'long' && comeback) run.detail = `${kmOf[p.i]}km 이지 페이스 그대로 오래 (복귀기: 마지막 빌드업 없음)`;
-    else if (p.kind === 'long' && LEG(days[p.i].nextKey)) run.detail = `${kmOf[p.i]}km 완전 이지 (내일 하체: 마지막 빌드업 생략, 심박 Z2 유지)`;
     // 이지·롱: 목표 심박 범위 표시 (페이스보다 심박 우선, 복귀기엔 넘으면 걷기 섞기)
     if (p.kind !== 'quality') {
       const mx = Number(settings.hrMax) || 190;
