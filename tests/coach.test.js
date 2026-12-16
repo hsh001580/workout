@@ -6,6 +6,17 @@ import { buildWeek } from '../js/program.js';
 const settings = { squat1rm: 140, bench1rm: 100, deadlift1rm: 180, ohp1rm: 60, weeklyKm: 20, fiveK: '25:00', startDate: '2026-11-23' };
 const st = (over = {}) => ({ formLogs: [], runLogs: [], checkins: {}, coach: {}, ...over });
 const P0 = phaseAt(0, {});
+// 고강도(품질·롱) 런은 하체 날(스쿼트·데드) 당일 금지, 품질 런은 하체 전날도 금지
+const HARD_RUN = /템포|인터벌|롱 런|힐|파틀렉|레이스/;
+function assertRunsAvoidLegs(w) {
+  const leg = (d) => d && d.items.some((i) => i.type === 'lift' && (i.lift === 'squat' || i.lift === 'deadlift'));
+  w.days.forEach((d, i) => {
+    const hard = d.items.filter((x) => x.type === 'run' && HARD_RUN.test(x.title));
+    if (!hard.length) return;
+    assert.ok(!leg(d), `${d.name} 하체 날에 ${hard[0].title}`);
+    if (hard.some((x) => x.title !== '롱 런')) assert.ok(!leg(w.days[i + 1]), `${d.name} 하체 전날 ${hard[0].title}`);
+  });
+}
 
 test('RPE 표: 100kg×5 @RPE8 → e1RM ≈123, 역산 일치', () => {
   assert.ok(Math.abs(pctOf(5, 8) - 0.811) < 1e-9);
@@ -213,11 +224,12 @@ test('운동을 하루 쉬면(미루기) 그 세션이 다음 날로 넘어가�
   assert.ok(w.days[2].items.some((i) => i.lift === 'bench'));
 });
 
-test('웨이트를 미뤄도 러닝 날짜·종류는 그대로', () => {
+test('웨이트를 미루면 러닝도 바뀐 하체 일정에 맞춰 재배치 (하체 날·하체 전날 고강도 없음)', () => {
   const base = { state: st(), runAcwr: null, hardRunOn: () => false };
   const skipped = { ...base, state: { ...st(), coach: { deloadWeeks: [], deloadNotes: {}, skips: ['2026-11-24'] } } };
   const runs = (w) => w.days.map((d) => d.items.filter((i) => i.type === 'run').map((i) => i.title).join('+')).join('|');
-  assert.equal(runs(buildWeek(settings, 0, null, skipped)), runs(buildWeek(settings, 0, null, base)));
+  assertRunsAvoidLegs(buildWeek(settings, 0, null, skipped));
+  assertRunsAvoidLegs(buildWeek(settings, 0, null, base));
 });
 
 test('오버헤드프레스 최소 훈련 중량(60kg): 탑세트·백오프·싱글·2회차 모두 60kg 이상, 무거워진 만큼 반복 감소', async () => {
@@ -253,7 +265,7 @@ test('오버헤드프레스 기준 무게(6회 60kg · 3회 70kg)를 따라 처�
   assert.ok(rx(strong, 0).kg > 70, `${rx(strong, 0).kg}`);
 });
 
-test('하루 당기기: 휴식일에 다음 세션을 하고 이후 로테이션이 하루씩 앞당겨짐, 러닝은 그대로', async () => {
+test('하루 당기기: 휴식일에 다음 세션을 하고 이후 로테이션이 하루씩 앞당겨짐, 러닝은 하체를 피해 재배치', async () => {
   const { rotationOf } = await import('../js/program.js');
   const start = '2026-11-23'; // 월 A, 화 B, 수 C, 목 D, 금 A, 토 B
   const keys = (skips, pulls) => [0, 1, 2, 3, 4, 5].map((i) => rotationOf(start, new Date(2026, 10, 23 + i), skips, pulls).key).join('');
@@ -264,7 +276,7 @@ test('하루 당기기: 휴식일에 다음 세션을 하고 이후 로테이션
   const w = buildWeek(settings, 0, null, pulled);
   assert.ok(w.days[3].items.some((i) => i.lift === 'squat'));
   const runs = (x) => x.days.map((d) => d.items.filter((i) => i.type === 'run').map((i) => i.title).join('+')).join('|');
-  assert.equal(runs(w), runs(buildWeek(settings, 0, null, base)));
+  assertRunsAvoidLegs(w);
 });
 
 test('스쿼트 처방 보정 +10kg: 탑세트·백오프 모두 10kg 무겁게', async () => {
@@ -371,4 +383,18 @@ test('처방 보정(+10kg)은 기록 3세션 이상이면 해제', () => {
   const three = prescribe('squat', { state: st({ formLogs: logs }), settings: s, phase: P0, date: '2026-11-23' });
   assert.ok(two.reasons.some((x) => x.includes('설정 보정 +10kg 적용')));
   assert.ok(three.reasons.some((x) => x.includes('보정 +10kg 해제')));
+});
+
+test('러닝 복귀: 최근 러닝 기록이 거의 없으면 고강도 없이 이지·롱, 주 12km 이하', () => {
+  const coach = { state: st(), runAcwr: null, hardRunOn: () => false, noRecentRuns: true };
+  const w = buildWeek({ ...settings, weeklyKm: 30 }, 0, null, coach);
+  assert.ok(w.comeback);
+  const runs = w.days.flatMap((d) => d.items.filter((i) => i.type === 'run'));
+  assert.equal(runs.length, 3);
+  assert.ok(runs.every((r) => r.runType === 'easy' || r.runType === 'long'), runs.map((r) => r.title).join(','));
+  assert.ok(w.weeklyKm <= 12);
+  const normal = buildWeek({ ...settings, weeklyKm: 30 }, 0, { baseKm: 30, count: 8, longest: 12 }, { ...coach, noRecentRuns: false });
+  assert.ok(!normal.comeback);
+  assert.ok(normal.days.some((d) => d.items.some((i) => i.type === 'run' && i.runType !== 'easy' && i.runType !== 'long')));
+  assertRunsAvoidLegs(normal);
 });

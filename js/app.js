@@ -75,7 +75,9 @@ const stats = (date = new Date()) => {
 };
 // 코칭 엔진 컨텍스트: 기록·자세·컨디션·러닝 부하로 처방을 만든다
 const hardRunOn = (iso) => state.runLogs.some((r) => r.date === iso && ((r.result?.zone ?? 0) >= 4 || (r.result?.load ?? 0) > 150));
-const coachCtx = () => ({ state, runAcwr: gdata().profile?.acwr ?? stats()?.acwr ?? null, hardRunOn });
+// 최근 8주 러닝 기록이 없으면 러닝 복귀 모드 (이지 위주, 낮은 거리로 시작)
+const noRecentRuns = () => { const cut = todayISO(new Date(Date.now() - 56 * 86400000)); return !state.runLogs.some((r) => r.date >= cut); };
+const coachCtx = () => ({ state, runAcwr: gdata().profile?.acwr ?? stats()?.acwr ?? null, hardRunOn, noRecentRuns: noRecentRuns() });
 const fmtDate = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
 
 function fbList(items) {
@@ -83,7 +85,11 @@ function fbList(items) {
 }
 
 // ---------- 탭 ----------
-document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+// 상단 탭으로 세트 기록에 들어가면 날짜는 오늘로 (지난 날짜 기록은 '그 날짜로 기록' 버튼이나 날짜 칸으로)
+document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
+  if (b.dataset.tab === 'form' && $('#formDate').value !== todayISO()) { $('#formDate').value = todayISO(); prefillForm(); }
+  showTab(b.dataset.tab);
+}));
 function showTab(name) {
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.id === 'tab-' + name));
@@ -141,7 +147,7 @@ function renderWeek() {
   const e1 = (l) => Math.round(liftE1rm(l, state.formLogs, state.settings).e1rm);
   const note = state.coach?.deloadNotes?.[viewWeek];
   $('#weekMeta').innerHTML = `<b>${esc(w.wave.name)}</b> · 추정 1RM 스쿼트 ${e1('squat')} / 벤치 ${e1('bench')} / 데드 ${e1('deadlift')} / OHP ${e1('ohp')}kg`
-    + `${note ? `<br>⚠ 자동 디로드 이유: ${esc(note.join(', '))}` : ''}${w.phase?.forced ? ' <button class="link" id="cancelDeload">디로드 안 함 (컨디션 괜찮음)</button>' : ''}<br>${runBasisText(w)}`;
+    + `${note ? `<br>⚠ 자동 디로드 이유: ${esc(note.join(', '))}` : ''}${w.phase?.forced ? ' <button class="link" id="cancelDeload">디로드 안 함 (컨디션 괜찮음)</button>' : ''}<br>${runBasisText(w)}${w.comeback ? '<br>🏃 러닝 복귀 모드: 고강도 없이 이지·롱 런 위주, 주 12km 이하로 시작 (최근 8주 러닝 4회 이상 기록되면 템포·인터벌 포함 정상 프로그램)' : ''}`;
   $('#cancelDeload')?.addEventListener('click', () => cancelDeload(viewWeek));
   const today = todayISO();
   $('#weekGrid').innerHTML = w.days.map((d) => {
@@ -180,7 +186,8 @@ function renderToday() {
     if (iso < state.settings.startDate) break;
     if (skips.includes(iso)) continue;
     const ss = sessionFor(state.settings, d, stats(), coachCtx());
-    if (ss.items.some((i) => i.type === 'lift')) recent.push({ iso, name: ss.name, title: ss.rotation.title, logged: liftLogged(iso) });
+    const li = ss.items.find((i) => i.type === 'lift' && !i.variation);
+    if (li) recent.push({ iso, name: ss.name, title: ss.rotation.title, lift: li.lift, logged: liftLogged(iso) });
   }
   // 어제부터 이어진 기록 없는 웨이트 날들 (가장 최근 기록 이후)
   const unlogged = [];
@@ -207,11 +214,11 @@ function renderToday() {
   if (s.rotation.skipped) opts.push(`<li>오늘 웨이트를 내일로 미뤘습니다. <button class="link" data-adj="unskip-today">미루기 취소</button></li>`);
   if (pulledToday) opts.push(`<li>다음 웨이트 세션을 오늘로 당겼습니다. <button class="link" data-adj="unpull-today">당기기 취소</button></li>`);
   if (recentSkipped.length) opts.push(`<li>최근 ${recentSkipped.length}일의 웨이트를 미뤘습니다. <button class="link" data-adj="undo-catchup">모두 취소</button></li>`);
-  for (const r of recent) opts.push(`<li><button class="ghost" data-catchup="${r.iso}">${esc(dayLabel(r))} 오늘 하기</button>${r.logged ? ' <span class="muted">(기록 있음)</span>' : ''}</li>`);
+  for (const r of recent) opts.push(`<li><button class="ghost" data-catchup="${r.iso}">${esc(dayLabel(r))} 오늘 하기</button> <button class="link" data-go="form" data-date="${r.iso}" data-lift="${r.lift}">그날 했음 → 그 날짜로 기록</button>${r.logged ? ' <span class="muted">(기록 있음)</span>' : ''}</li>`);
   if (lifts.length && !todayTouched && !s.rotation.skipped) opts.push(`<li><button class="ghost" data-adj="skip-today">오늘 웨이트 → 내일로 미루기</button></li>`);
   if (!pulledToday && !s.rotation.skipped && nextLift && !todayTouched) opts.push(`<li><button class="ghost" data-adj="pull-today">다음 세션(${esc(nextLift.rotation.title)}) 오늘 하기</button> <span class="muted">${lifts.length ? '오늘 예정 세션은 건너뜀' : '휴식일에 하루 당기기'}</span></li>`);
-  const skipHTML = `${missed ? `<div class="notice">최근 웨이트 기록이 없습니다. 못 한 세션을 골라 오늘 이어서 할까요? (이후 로테이션은 거기서부터, 러닝 일정은 그대로)<div class="row wrap">${missed.slice(0, 3).map((r) => `<button class="primary" data-catchup="${r.iso}">${esc(dayLabel(r))}</button>`).join('')}</div></div>` : ''}
-    ${opts.length ? `<details class="adjust"${s.rotation.skipped || pulledToday ? ' open' : ''}><summary>세션 조정 (미루기·당기기)</summary><ul class="fb plain">${opts.join('')}</ul><p class="muted small">웨이트 로테이션만 바뀌고 러닝 일정은 그대로입니다.</p></details>` : ''}`;
+  const skipHTML = `${missed ? `<div class="notice">최근 웨이트 기록이 없습니다.<br><b>운동은 했는데 기록만 못 했다면</b> → 그 날짜로 기록 (로테이션 그대로)<div class="row wrap">${missed.slice(0, 3).map((r) => `<button class="ghost" data-go="form" data-date="${r.iso}" data-lift="${r.lift}">${esc(dayLabel(r))} 기록</button>`).join('')}</div><b>운동을 못 했다면</b> → 오늘 이어서 하기 (이후 로테이션이 거기서부터, 러닝도 하체 일정에 맞춰 재배치)<div class="row wrap">${missed.slice(0, 3).map((r) => `<button class="primary" data-catchup="${r.iso}">${esc(dayLabel(r))} 오늘 하기</button>`).join('')}</div></div>` : ''}
+    ${opts.length ? `<details class="adjust"${s.rotation.skipped || pulledToday ? ' open' : ''}><summary>세션 조정 (미루기·당기기)</summary><ul class="fb plain">${opts.join('')}</ul><p class="muted small">웨이트 로테이션이 바뀌면 러닝도 하체(스쿼트·데드) 날과 겹치지 않게 다시 배치됩니다. 운동은 했는데 기록만 늦었다면 '그 날짜로 기록'을 쓰세요 (로테이션이 밀리지 않음).</p></details>` : ''}`;
   const pullHTML = '';
 
   let todo = '';
@@ -292,7 +299,9 @@ function renderToday() {
     renderToday();
   });
   $('#tab-today').querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => {
-    if (b.dataset.lift) { $('#formLift').value = b.dataset.lift; prefillForm(); }
+    $('#formDate').value = b.dataset.date || today;
+    if (b.dataset.lift) $('#formLift').value = b.dataset.lift;
+    if (b.dataset.lift || b.dataset.date) prefillForm();
     showTab(b.dataset.go);
   }));
 }
@@ -305,10 +314,13 @@ function renderChecklist() {
   $('#formChecklist').innerHTML = CHECKLIST[lift].map((c, i) => `<label><input type="checkbox" data-ck="${i}" /> ${esc(c)}</label>`).join('');
 }
 // 오늘 처방된 무게/반복을 기본값으로
+// 기록 날짜: 기본 오늘. 지난 날짜를 고르면 그날 처방을 기준으로 기록 (로테이션은 바뀌지 않음)
+const formDateISO = () => { const v = $('#formDate').value; const t = todayISO(); return v && v <= t ? v : t; };
+const formDateObj = () => new Date(formDateISO() + 'T12:00:00');
 function prefillForm() {
   renderChecklist();
   const lift = $('#formLift').value;
-  const it = sessionFor(state.settings, new Date(), stats(), coachCtx()).items.find((i) => i.type === 'lift' && i.lift === lift && !i.variation);
+  const it = sessionFor(state.settings, formDateObj(), stats(), coachCtx()).items.find((i) => i.type === 'lift' && i.lift === lift && !i.variation);
   if (it) { $('#formReps').value = it.reps; $('#formWeight').value = it.kg; $('#formSets').value = it.sets || 1; }
 }
 function updateGuide() {
@@ -317,6 +329,7 @@ function updateGuide() {
   $('#viewGuide').textContent = `📷 ${VIEWS[v].guide}${benchNote}`;
 }
 $('#formLift').addEventListener('change', () => { prefillForm(); updateGuide(); });
+$('#formDate').addEventListener('change', () => prefillForm());
 $('#formView').addEventListener('change', () => { state.settings.formView = $('#formView').value; persist(); updateGuide(); });
 
 let videoFile = null;
@@ -604,7 +617,7 @@ function finishEval(video, c) {
   }
   missed.forEach((m) => tips.push({ level: 'warn', text: `다음 세트 집중 큐: ${m}` }));
 
-  const rx = sessionFor(state.settings, new Date(), stats(), coachCtx()).items.find((i) => i.type === 'lift' && i.lift === lift && !i.variation);
+  const rx = sessionFor(state.settings, formDateObj(), stats(), coachCtx()).items.find((i) => i.type === 'lift' && i.lift === lift && !i.variation);
   const issueCount = {};
   if (video?.ok) {
     [...video.summary, ...video.reps.flatMap((r) => r.issues)].forEach((i) => {
@@ -616,7 +629,7 @@ function finishEval(video, c) {
   }
   const isVariation = $('#formVariation').checked;
   const log = {
-    id: uid(), date: todayISO(), lift, view, variation: isVariation,
+    id: uid(), date: formDateISO(), lift, view, variation: isVariation,
     target: rx && !isVariation ? { kg: rx.kg, reps: rx.reps, rpe: rx.rpe } : null,
     issues: Object.values(issueCount),
     weight: $('#formWeight').value, reps: $('#formReps').value, sets: Number($('#formSets').value) || 1, rpe, pain,
@@ -1091,7 +1104,7 @@ function renderHistory() {
       ${forms.map((f) => `<tr><td>${esc(f.date)}</td><td>${esc(LIFT_LABEL[f.lift])}</td><td>${esc(VIEWS[f.view]?.name.split(' ')[0] || '-')}</td><td>${esc(f.weight || '-')}×${esc(f.reps || '-')}</td><td>${esc(f.rpe ?? '-')}</td>
         <td><span class="badge ${scoreClass(f.score)}">${f.score}</span></td>
         <td class="muted">${esc([...(f.videoSummary || []), ...(f.tips || [])].slice(0, 2).map((i) => i.text).join(' / ') || f.note || '')}</td>
-        <td><button class="link" data-del-form="${f.id}">삭제</button></td></tr>`).join('')}
+        <td><button class="link" data-date-form="${f.id}">날짜</button> <button class="link" data-del-form="${f.id}">삭제</button></td></tr>`).join('')}
     </table></div>` : '<p class="muted">아직 기록이 없습니다.</p>'}</div>
     <div class="card"><h2>러닝 기록</h2>${runs.length ? `<div class="table-wrap"><table>
       <tr><th>날짜</th><th>종류</th><th>거리</th><th>페이스</th><th>심박존</th><th>부하</th><th>점수</th><th></th></tr>
@@ -1104,6 +1117,13 @@ function renderHistory() {
   $('#tab-history').querySelectorAll('[data-del-form]').forEach((b) => b.addEventListener('click', () => {
     if (!confirm('이 기록을 삭제할까요?')) return;
     state.formLogs = state.formLogs.filter((f) => f.id !== b.dataset.delForm); persist(); renderHistory();
+  }));
+  $('#tab-history').querySelectorAll('[data-date-form]').forEach((b) => b.addEventListener('click', () => {
+    const f = state.formLogs.find((x) => x.id === b.dataset.dateForm);
+    const v = f && prompt('이 기록의 운동 날짜 (YYYY-MM-DD)', f.date);
+    if (!v) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v > todayISO()) { alert('날짜 형식(YYYY-MM-DD)이 맞지 않거나 미래 날짜입니다.'); return; }
+    f.date = v; applyAutoDeload(); persist(); renderHistory();
   }));
   $('#tab-history').querySelectorAll('[data-del-run]').forEach((b) => b.addEventListener('click', () => {
     if (!confirm('이 기록을 삭제할까요?')) return;
@@ -1249,6 +1269,7 @@ $('#formView').value = state.settings.formView || 'side';
   const first = sessionFor(state.settings, new Date(), stats(), coachCtx()).items.find((i) => i.type === 'lift' && !i.variation);
   if (first) $('#formLift').value = first.lift;
 }
+$('#formDate').value = todayISO();
 prefillForm();
 updateGuide();
 renderToday();

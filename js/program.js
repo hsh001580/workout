@@ -117,13 +117,16 @@ function buildRun(kind, km, wave, pc) {
   }
 }
 
-// 러닝 배치 규칙: 하체를 하는 A·B일에는 고강도 러닝 금지.
-//  품질 런 → C(상체) > D(휴식) / 롱 런 → 주말 D > D > 주말 C > C / 이지 → D > C > A > B
+// 러닝 배치 규칙 (실제 웨이트 로테이션 기준: 미루기·당기기로 하체 날이 바뀌면 러닝도 다시 배치, 미룬 날은 휴식일로 취급)
+//  하체 날 = A(스쿼트)·B(데드리프트). 고강도(품질·롱) 런은 하체 날 당일 금지, 하체 전날은 크게 감점(다음 날 스쿼트·데드 저하),
+//  하체 다음 날은 살짝 감점(근육통). 이지 런은 어디든 가능하되 휴식·상체 날 우선
+const LEG = (k) => k === 'A' || k === 'B';
 const PREF = {
-  quality: (r, wk) => ({ C: 3, D: 2 }[r] || 0),
-  long: (r, wk) => ({ D: 4, C: 2 }[r] || 0) + (wk ? 1.5 : 0),
-  easy: (r) => ({ D: 4, C: 3, A: 2, B: 1 }[r] || 0),
+  quality: (r, wk, prev, next) => ({ C: 3, D: 3 }[r] || 0) - (LEG(next) ? 2 : 0) - (LEG(prev) ? 0.5 : 0),
+  long: (r, wk, prev, next) => (({ C: 3, D: 3 }[r] || 0) ? ({ C: 3, D: 3 }[r] + (wk ? 1.5 : 0)) : 0) - (LEG(next) ? 2 : 0) - (LEG(prev) ? 0.5 : 0),
+  easy: (r, wk, prev, next) => ({ D: 4, C: 3, A: 2, B: 1 }[r] || 0) - (LEG(next) ? 0.5 : 0),
 };
+const runKeyOf = (rot) => (rot.skipped ? 'D' : rot.key);
 
 function placeRuns(days, kinds) {
   const used = new Set();
@@ -133,7 +136,7 @@ function placeRuns(days, kinds) {
     let bestScore = 0;
     days.forEach((d, i) => {
       if (used.has(i)) return;
-      let s = PREF[kind](d.runKey ?? d.rotation.key, d.date.getDay() === 0 || d.date.getDay() === 6);
+      let s = PREF[kind](d.runKey, d.date.getDay() === 0 || d.date.getDay() === 6, d.prevKey, d.nextKey);
       // 품질 런 다음 날 롱 런, 롱 런 다음 날 품질 런 피하기
       if (kind !== 'easy' && placed.some((p) => p.kind !== 'easy' && Math.abs(p.i - i) === 1)) s -= 1.5;
       if (s > bestScore) { bestScore = s; best = i; }
@@ -198,7 +201,7 @@ export function buildWeek(settings, weekIdx = 0, stats = null, coach = null) {
   const fiveK = stats?.fiveKSec || settings.fiveK;
   const pc = paces(fiveK);
   const baseKm = stats?.baseKm || Number(settings.weeklyKm) || 20;
-  const weeklyKm = Math.round(baseKm * wave.runMul * 2) / 2;
+  let weeklyKm = Math.round(baseKm * wave.runMul * 2) / 2;
 
   const start = new Date(settings.startDate + 'T00:00:00');
   const days = DAY_NAMES.map((_, i) => {
@@ -251,14 +254,19 @@ export function buildWeek(settings, weekIdx = 0, stats = null, coach = null) {
         note: `세트당 RIR 1-2${uniq.length ? ' · ★ 약점 보완 운동 우선' : ''}${f < 0.95 ? ` · 볼륨 ${Math.round(f * 100)}%` : ''}`,
       });
     }
-    // 러닝은 웨이트 미루기와 별개: 원래(달력 기준) 로테이션으로 배치해 미뤄도 러닝 날짜는 그대로
-    const runKey = rotationOf(settings.startDate, date).key;
-    return { dayIdx: i, name, date, rotation, runKey, items };
+    // 러닝은 실제 웨이트 로테이션(미루기·당기기 반영)에 맞춰 하체와 겹치지 않게 배치
+    const sk = coach?.state?.coach?.skips || [];
+    const pl = coach?.state?.coach?.pulls || [];
+    const near = (k) => { const x = new Date(date); x.setDate(date.getDate() + k); return runKeyOf(rotationOf(settings.startDate, x, sk, pl)); };
+    return { dayIdx: i, name, date, rotation, runKey: runKeyOf(rotation), prevKey: near(-1), nextKey: near(1), items };
   });
 
   // 러닝 횟수: 주간 거리에 따라 3~5회
+  // 러닝 복귀(최근 8주 러닝 4회 미만, 기록이 전혀 없으면 앱이 알려줄 때만): 처음 2주는 고강도 없이 이지 위주, 주간 거리도 낮게 시작
+  const comeback = stats ? (stats.count ?? 0) < 4 : !!coach?.noRecentRuns;
+  if (comeback) weeklyKm = Math.min(weeklyKm, 12);
   const n = weeklyKm < 15 ? 3 : weeklyKm < 35 ? 4 : 5;
-  const kinds = ['quality', 'long', ...Array(n - 2).fill('easy')];
+  const kinds = comeback ? ['long', 'easy', 'easy'] : ['quality', 'long', ...Array(n - 2).fill('easy')];
   const placed = placeRuns(days, kinds);
   const totalW = placed.reduce((a, p) => a + RUN_WEIGHT[p.kind], 0);
   const kmOf = {};
@@ -274,10 +282,15 @@ export function buildWeek(settings, weekIdx = 0, stats = null, coach = null) {
       easies.forEach((p) => { kmOf[p.i] = Math.round((kmOf[p.i] + extra / easies.length) * 2) / 2; });
     }
   }
-  placed.forEach((p) => days[p.i].items.push({ type: 'run', ...buildRun(p.kind, kmOf[p.i], wave, pc) }));
+  placed.forEach((p) => {
+    const run = buildRun(p.kind, kmOf[p.i], wave, pc);
+    // 4일 로테이션상 피할 수 없을 때: 하체 전날 롱 런은 빌드업 없이 완전 이지
+    if (p.kind === 'long' && LEG(days[p.i].nextKey)) run.detail = `${kmOf[p.i]}km 완전 이지 (내일 하체: 마지막 빌드업 생략, 심박 Z2 유지)`;
+    days[p.i].items.push({ type: 'run', ...run });
+  });
   days.forEach((d) => { d.rest = d.items.length === 0; });
 
-  return { weekIdx, wave, phase, cycle, tm, days, weeklyKm, fiveKSec: parseTime(fiveK), stats };
+  return { weekIdx, wave, phase, cycle, tm, days, weeklyKm, comeback, fiveKSec: parseTime(fiveK), stats };
 }
 
 // 특정 날짜의 처방
