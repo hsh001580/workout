@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pctOf, e1rmOf, loadFor, phaseAt, prescribe, liftE1rm, fatigueSignals, flagsOf } from '../js/coach.js';
-import { buildWeek } from '../js/program.js';
+import { buildWeek, rotationOf } from '../js/program.js';
 
 const settings = { squat1rm: 140, bench1rm: 100, deadlift1rm: 180, ohp1rm: 60, weeklyKm: 20, fiveK: '25:00', startDate: '2026-11-23' };
 const st = (over = {}) => ({ formLogs: [], runLogs: [], checkins: {}, coach: {}, ...over });
@@ -397,4 +397,10 @@ test('러닝 복귀: 최근 러닝 기록이 거의 없으면 고강도 없이 �
   assert.ok(!normal.comeback);
   assert.ok(normal.days.some((d) => d.items.some((i) => i.type === 'run' && i.runType !== 'easy' && i.runType !== 'long')));
   assertRunsAvoidLegs(normal);
+});
+
+test('여러 단계 당기기: 같은 날을 당기기에 2번 넣으면 로테이션이 2단계 앞당겨짐', () => {
+  const keys = (pulls) => Array.from({ length: 4 }, (_, i) => rotationOf('2026-11-23', `2026-11-2${5 + i}`, [], pulls).key).join('');
+  assert.equal(keys([]), 'CDAB');
+  assert.equal(keys(['2026-11-25', '2026-11-25']), 'ABCD'); // 수(C)에 금(A) 세션을 당겨서 함
 });
