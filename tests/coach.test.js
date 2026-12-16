@@ -385,14 +385,14 @@ test('처방 보정(+10kg)은 기록 3세션 이상이면 해제', () => {
   assert.ok(three.reasons.some((x) => x.includes('보정 +10kg 해제')));
 });
 
-test('러닝 복귀: 최근 러닝 기록이 거의 없으면 고강도 없이 이지·롱, 주 12km 이하', () => {
+test('러닝 복귀: 최근 러닝 기록이 거의 없으면 주 4회, 고강도 없이 이지·롱, 주 14km 이하', () => {
   const coach = { state: st(), runAcwr: null, hardRunOn: () => false, noRecentRuns: true };
   const w = buildWeek({ ...settings, weeklyKm: 30 }, 0, null, coach);
   assert.ok(w.comeback);
   const runs = w.days.flatMap((d) => d.items.filter((i) => i.type === 'run'));
-  assert.equal(runs.length, 3);
+  assert.equal(runs.length, 4);
   assert.ok(runs.every((r) => r.runType === 'easy' || r.runType === 'long'), runs.map((r) => r.title).join(','));
-  assert.ok(w.weeklyKm <= 12);
+  assert.ok(w.weeklyKm <= 14);
   const normal = buildWeek({ ...settings, weeklyKm: 30 }, 0, { baseKm: 30, count: 8, longest: 12 }, { ...coach, noRecentRuns: false });
   assert.ok(!normal.comeback);
   assert.ok(normal.days.some((d) => d.items.some((i) => i.type === 'run' && i.runType !== 'easy' && i.runType !== 'long')));

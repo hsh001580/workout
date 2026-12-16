@@ -279,10 +279,11 @@ export function buildWeek(settings, weekIdx = 0, stats = null, coach = null) {
 
   // 러닝 횟수: 주간 거리에 따라 3~5회
   // 러닝 복귀(최근 8주 러닝 4회 미만, 기록이 전혀 없으면 앱이 알려줄 때만): 처음 2주는 고강도 없이 이지 위주, 주간 거리도 낮게 시작
+  // 주 4회 이상 (거리 35km 이상이면 5회). 복귀 모드도 4회로 짧게 자주
   const comeback = stats ? (stats.count ?? 0) < 4 : !!coach?.noRecentRuns;
-  if (comeback) weeklyKm = Math.min(weeklyKm, 12);
-  const n = weeklyKm < 15 ? 3 : weeklyKm < 35 ? 4 : 5;
-  const kinds = comeback ? ['long', 'easy', 'easy'] : ['quality', 'long', ...Array(n - 2).fill('easy')];
+  if (comeback) weeklyKm = Math.min(weeklyKm, 14);
+  const n = weeklyKm < 35 ? 4 : 5;
+  const kinds = comeback ? ['long', 'easy', 'easy', 'easy'] : ['quality', 'long', ...Array(n - 2).fill('easy')];
   const placed = placeRuns(days, kinds);
   const totalW = placed.reduce((a, p) => a + RUN_WEIGHT[p.kind], 0);
   const kmOf = {};

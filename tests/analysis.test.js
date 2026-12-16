@@ -227,3 +227,17 @@ test('움직임이 없으면 이유를 알려줌', () => {
   assert.equal(res.ok, false);
   assert.match(res.error, /움직임이 거의 잡히지 않았습니다/);
 });
+
+test('심박 기반 현재 체력: 같은 페이스라도 심박이 높으면 체력이 낮게 추정', async () => {
+  const { hrFitness, predictTime } = await import('../js/run-analysis.js');
+  const today = new Date('2026-12-16T12:00:00');
+  const st = { hrMax: 190, hrRest: 60 };
+  const run = (hr) => [{ date: '2026-12-15', distanceKm: 5, duration: '32:30', avgHr: hr }]; // 6:30/km
+  const fit = hrFitness(run(130), st, today); // HRR 54% → 여유 있음
+  const tired = hrFitness(run(165), st, today); // HRR 81% → 같은 페이스가 힘듦
+  assert.ok(fit.vo2 > tired.vo2);
+  // 6:30/km를 HRR 81%로 뛰면 5K 예상은 대략 27~33분 (예전 25분보다 느림)
+  const t = predictTime(tired.vo2, 5000) / 60;
+  assert.ok(t > 26 && t < 34, String(t));
+  assert.equal(hrFitness([{ date: '2026-11-01', distanceKm: 5, duration: '30:00', avgHr: 150 }], st, today), null); // 3주 지난 기록은 안 씀
+});

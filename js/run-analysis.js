@@ -186,6 +186,33 @@ export function evaluateRun(run, settings, history = [], nextSession = null) {
 }
 
 // 최근 러닝 기록(가민)으로 다음 주 러닝 처방 기준 계산
+// 최근 러닝의 페이스와 심박으로 지금 체력(VO2max) 추정. 오래 쉬었다 복귀하면 가민 VO2max·레이스 예측은
+// 예전 체력을 한동안 유지해서 페이스가 너무 빨라짐 → 실제로 뛴 기록이 말해주는 현재 체력을 씀.
+// 원리: 같은 속도의 산소 소비량(Daniels 식) ÷ 그때 쓴 심박 예비량 비율(%HRR ≈ %VO2 예비량, Swain)
+export function hrFitness(runLogs, settings = {}, today = new Date(), days = 21) {
+  const hrMax = Number(settings.hrMax) || 190;
+  const hrRest = Number(settings.hrRest) || 60;
+  const day0 = new Date(today);
+  day0.setHours(12, 0, 0, 0);
+  const est = runLogs
+    .filter((r) => {
+      const ago = (day0 - new Date(r.date + 'T12:00:00')) / 86400000;
+      return ago >= 0 && ago < days && Number(r.avgHr) > 0 && Number(r.distanceKm) >= 2 && parseTime(r.duration) >= 600;
+    })
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, 5)
+    .map((r) => {
+      const v = (Number(r.distanceKm) * 1000) / (parseTime(r.duration) / 60);
+      const cost = -4.6 + 0.182258 * v + 0.000104 * v * v;
+      const hrr = Math.min(0.95, Math.max(0.5, (Number(r.avgHr) - hrRest) / (hrMax - hrRest)));
+      return (cost - 3.5) / hrr + 3.5;
+    })
+    .filter((x) => x > 20 && x < 85);
+  if (!est.length) return null;
+  const sorted = [...est].sort((a, b) => a - b);
+  return { vo2: sorted[Math.floor(sorted.length / 2)], n: est.length };
+}
+
 export function runStats(runLogs, today = new Date(), garminVo2 = null) {
   const day0 = new Date(today);
   day0.setHours(12, 0, 0, 0);

@@ -4,7 +4,7 @@ import { CHECKLIST, checklistScore, LIFT_LABEL } from './form-analysis.js';
 import { evaluateForm, VIEWS } from './form-eval.js';
 import { getThresholds, PRESETS, THRESHOLD_META } from './thresholds.js';
 import { estimate1RM } from './bar-analysis.js';
-import { evaluateRun, runStats, RUN_TYPES } from './run-analysis.js';
+import { evaluateRun, runStats, RUN_TYPES, hrFitness, predictTime } from './run-analysis.js';
 import { fetchGarmin, toRunLog } from './garmin.js';
 import { importGarminFile, isSameRun } from './garmin-import.js';
 import { syncOnce, loadSyncConf, saveSyncConf } from './sync.js';
@@ -71,6 +71,13 @@ const stats = (date = new Date()) => {
   const p = gdata().profile;
   // 가민 레이스 예측이 있으면 훈련 페이스 기준으로 사용 (VO2max 환산보다 개인화됨)
   if (s && p?.racePredictions?.time5K) { s.fiveKSec = p.racePredictions.time5K; s.vo2Source = '가민 레이스 예측'; }
+  // 오래 쉬었다 복귀: 최근 러닝의 페이스·심박으로 본 지금 체력이 더 낮으면 그걸 기준으로 (예전 체력 기준 페이스는 너무 빠름)
+  const hf = s && hrFitness(state.runLogs, state.settings, date);
+  if (hf) {
+    const t = Math.round(predictTime(hf.vo2, 5000));
+    s.hrVo2 = hf.vo2;
+    if (!s.fiveKSec || t > s.fiveKSec) { s.fiveKSec = t; s.vo2 = hf.vo2; s.vo2Source = `최근 러닝 ${hf.n}회 페이스·심박`; }
+  }
   return s;
 };
 // 코칭 엔진 컨텍스트: 기록·자세·컨디션·러닝 부하로 처방을 만든다
@@ -142,12 +149,13 @@ function runBasisText(w) {
 function renderWeek() {
   const weekStart = new Date(state.settings.startDate + 'T00:00:00');
   weekStart.setDate(weekStart.getDate() + viewWeek * 7);
-  const w = buildWeek(state.settings, viewWeek, stats(weekStart), coachCtx());
+  // 이번 주·다음 주는 오늘까지의 러닝 기록으로 (오늘 화면과 같은 기준), 지난 주는 그 주 시작 시점 기준
+  const w = buildWeek(state.settings, viewWeek, stats(weekStart > new Date() || viewWeek >= weekIndex(state.settings.startDate) ? new Date() : weekStart), coachCtx());
   $('#weekTitle').textContent = `${viewWeek + 1}주차 (${fmtDate(w.days[0].date)}~${fmtDate(w.days[6].date)})`;
   const e1 = (l) => Math.round(liftE1rm(l, state.formLogs, state.settings).e1rm);
   const note = state.coach?.deloadNotes?.[viewWeek];
   $('#weekMeta').innerHTML = `<b>${esc(w.wave.name)}</b> · 추정 1RM 스쿼트 ${e1('squat')} / 벤치 ${e1('bench')} / 데드 ${e1('deadlift')} / OHP ${e1('ohp')}kg`
-    + `${note ? `<br>⚠ 자동 디로드 이유: ${esc(note.join(', '))}` : ''}${w.phase?.forced ? ' <button class="link" id="cancelDeload">디로드 안 함 (컨디션 괜찮음)</button>' : ''}<br>${runBasisText(w)}${w.comeback ? '<br>🏃 러닝 복귀 모드: 고강도 없이 이지·롱 런 위주, 주 12km 이하로 시작 (최근 8주 러닝 4회 이상 기록되면 템포·인터벌 포함 정상 프로그램)' : ''}`;
+    + `${note ? `<br>⚠ 자동 디로드 이유: ${esc(note.join(', '))}` : ''}${w.phase?.forced ? ' <button class="link" id="cancelDeload">디로드 안 함 (컨디션 괜찮음)</button>' : ''}<br>${runBasisText(w)}${w.comeback ? '<br>🏃 러닝 복귀 모드: 주 4회 짧게 자주, 고강도 없이 이지·롱 런만, 주 14km 이하로 시작 · 페이스는 최근 러닝의 심박 기준 (최근 8주 러닝 4회 이상 기록되면 템포·인터벌 포함 정상 프로그램)' : ''}`;
   $('#cancelDeload')?.addEventListener('click', () => cancelDeload(viewWeek));
   const today = todayISO();
   const isos = w.days.map((d) => todayISO(d.date));
