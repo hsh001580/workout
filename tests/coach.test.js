@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pctOf, e1rmOf, loadFor, phaseAt, prescribe, liftE1rm, fatigueSignals, flagsOf } from '../js/coach.js';
-import { buildWeek, rotationOf } from '../js/program.js';
+import { buildWeek, rotationOf, rotationAt, swapSessions } from '../js/program.js';
 
 const settings = { squat1rm: 140, bench1rm: 100, deadlift1rm: 180, ohp1rm: 60, weeklyKm: 20, fiveK: '25:00', startDate: '2026-11-23' };
 const st = (over = {}) => ({ formLogs: [], runLogs: [], checkins: {}, coach: {}, ...over });
@@ -403,4 +403,22 @@ test('여러 단계 당기기: 같은 날을 당기기에 2번 넣으면 로테�
   const keys = (pulls) => Array.from({ length: 4 }, (_, i) => rotationOf('2026-11-23', `2026-11-2${5 + i}`, [], pulls).key).join('');
   assert.equal(keys([]), 'CDAB');
   assert.equal(keys(['2026-11-25', '2026-11-25']), 'ABCD'); // 수(C)에 금(A) 세션을 당겨서 함
+});
+
+test('주간 드래그: 두 날 세션 맞바꾸기, 러닝은 바뀐 하체 일정에 맞춰 재배치, 되돌리면 덮어쓰기 제거', () => {
+  const s = { ...settings, startDate: '2026-12-14' };
+  const cs = { skips: [], pulls: [] };
+  const key = (iso, c) => rotationAt(s, new Date(iso + 'T12:00:00'), c).key;
+  // 월 A, 화 B, 수 C, 목 D → 수(C)와 금(A) 바꾸기
+  const moves = swapSessions(s, cs, '2026-12-16', '2026-12-18');
+  const c2 = { ...cs, moves };
+  assert.equal(key('2026-12-16', c2), 'A');
+  assert.equal(key('2026-12-18', c2), 'C');
+  assert.equal(key('2026-12-17', c2), 'D');
+  const w = buildWeek(s, 0, { baseKm: 20, count: 8, longest: 10 }, { state: st({ coach: c2 }), runAcwr: null, hardRunOn: () => false });
+  assert.ok(w.days[2].items.some((i) => i.lift === 'squat'));
+  assert.ok(w.days[2].rotation.moved);
+  assertRunsAvoidLegs(w);
+  // 다시 바꾸면 원래대로 → 덮어쓰기 없음
+  assert.deepEqual(swapSessions(s, c2, '2026-12-16', '2026-12-18'), {});
 });

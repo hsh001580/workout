@@ -1,5 +1,5 @@
 import { load, save, todayISO, uid, defaultState, migrateSettings } from './storage.js';
-import { buildWeek, weekIndex, sessionFor, rotationOf, fmtPace, fmtDuration, parseTime } from './program.js';
+import { buildWeek, weekIndex, sessionFor, rotationOf, swapSessions, fmtPace, fmtDuration, parseTime } from './program.js';
 import { CHECKLIST, checklistScore, LIFT_LABEL } from './form-analysis.js';
 import { evaluateForm, VIEWS } from './form-eval.js';
 import { getThresholds, PRESETS, THRESHOLD_META } from './thresholds.js';
@@ -150,15 +150,94 @@ function renderWeek() {
     + `${note ? `<br>⚠ 자동 디로드 이유: ${esc(note.join(', '))}` : ''}${w.phase?.forced ? ' <button class="link" id="cancelDeload">디로드 안 함 (컨디션 괜찮음)</button>' : ''}<br>${runBasisText(w)}${w.comeback ? '<br>🏃 러닝 복귀 모드: 고강도 없이 이지·롱 런 위주, 주 12km 이하로 시작 (최근 8주 러닝 4회 이상 기록되면 템포·인터벌 포함 정상 프로그램)' : ''}`;
   $('#cancelDeload')?.addEventListener('click', () => cancelDeload(viewWeek));
   const today = todayISO();
+  const isos = w.days.map((d) => todayISO(d.date));
+  const movedHere = isos.filter((x) => state.coach.moves?.[x]);
+  $('#weekMeta').insertAdjacentHTML('beforeend', `<br><span class="muted small">⠿ 손잡이를 끌어 다른 날에 놓으면 두 날의 웨이트 세션이 바뀝니다 (오늘 이후만, 탭해서 고른 뒤 다른 날 탭도 가능). 러닝은 하체 일정에 맞춰 자동 재배치.</span>${movedHere.length ? ` <button class="link" id="resetMoves">이번 주 옮긴 것 되돌리기</button>` : ''}`);
+  $('#resetMoves')?.addEventListener('click', () => {
+    for (const x of movedHere) delete state.coach.moves[x];
+    persist();
+    renderWeek();
+  });
   $('#weekGrid').innerHTML = w.days.map((d) => {
     const iso = todayISO(d.date);
-    return `<div class="day ${d.rest ? 'rest' : ''} ${iso === today ? 'today' : ''}">
-      <header><b>${d.name} <span class="muted">${fmtDate(d.date)}</span></b>
-        <span class="badge rot-${d.rotation.key}">${esc(d.rotation.title)}</span></header>
+    const movable = iso >= today;
+    return `<div class="day ${d.rest ? 'rest' : ''} ${iso === today ? 'today' : ''}" data-iso="${iso}" ${movable ? 'data-movable="1"' : ''}>
+      <header><b>${movable ? `<button class="drag" data-drag="${iso}" aria-label="${d.name}요일 세션 옮기기" title="끌어서 옮기기">⠿</button> ` : ''}${d.name} <span class="muted">${fmtDate(d.date)}</span></b>
+        <span class="badge rot-${d.rotation.key}">${esc(d.rotation.title)}${d.rotation.moved ? ' · 옮김' : ''}</span></header>
       ${d.rest ? '<div class="muted">완전 휴식 · 가벼운 걷기·모빌리티</div>' : d.items.map((it, i) => itemHTML(it, `${iso}-${it.type}-${it.lift || it.runType || i}`)).join('')}
     </div>`;
   }).join('');
   bindDone($('#weekGrid'));
+  bindWeekDrag();
+}
+
+// 주간 세션 드래그: 마우스·터치 공통(Pointer Events). 손잡이를 끌어 다른 날에 놓거나, 손잡이 탭 → 다른 날 탭
+let dragPick = null;
+function moveSession(from, to) {
+  if (!from || !to || from === to) return;
+  state.coach.moves = swapSessions(state.settings, state.coach, from, to);
+  if (!Object.keys(state.coach.moves).length) delete state.coach.moves;
+  persist();
+  renderWeek();
+}
+function bindWeekDrag() {
+  const grid = $('#weekGrid');
+  const dayAt = (x, y) => document.elementFromPoint(x, y)?.closest('.day[data-movable]');
+  if (dragPick) grid.querySelector(`.day[data-iso="${dragPick}"]`)?.classList.add('picked');
+  grid.querySelectorAll('.day[data-movable]').forEach((el) => el.addEventListener('click', (e) => {
+    if (!dragPick || e.target.closest('.drag, input, a, button:not(.drag)')) return;
+    const from = dragPick;
+    dragPick = null;
+    moveSession(from, el.dataset.iso);
+  }));
+  grid.querySelectorAll('[data-drag]').forEach((h) => h.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const src = h.closest('.day');
+    const from = h.dataset.drag;
+    const sx = e.clientX;
+    const sy = e.clientY;
+    let ghost = null;
+    let over = null;
+    let scrollTimer = null;
+    h.setPointerCapture(e.pointerId);
+    const onMove = (ev) => {
+      if (!ghost && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 8) return;
+      if (!ghost) {
+        ghost = document.createElement('div');
+        ghost.className = 'drag-ghost';
+        ghost.textContent = src.querySelector('.badge')?.textContent || '';
+        document.body.appendChild(ghost);
+        src.classList.add('dragging');
+        dragPick = null;
+        grid.querySelectorAll('.picked').forEach((x) => x.classList.remove('picked'));
+      }
+      ghost.style.left = ev.clientX + 'px';
+      ghost.style.top = ev.clientY + 'px';
+      const t = dayAt(ev.clientX, ev.clientY);
+      if (over !== t) { over?.classList.remove('drop-target'); over = t && t !== src ? t : null; over?.classList.add('drop-target'); }
+      // 화면 가장자리에서 자동 스크롤 (폰에서 아래쪽 날로 옮길 때)
+      clearInterval(scrollTimer);
+      const edge = ev.clientY < 60 ? -12 : ev.clientY > innerHeight - 60 ? 12 : 0;
+      if (edge) scrollTimer = setInterval(() => scrollBy(0, edge), 16);
+    };
+    const onUp = () => {
+      h.removeEventListener('pointermove', onMove);
+      h.removeEventListener('pointerup', onUp);
+      h.removeEventListener('pointercancel', onUp);
+      clearInterval(scrollTimer);
+      src.classList.remove('dragging');
+      over?.classList.remove('drop-target');
+      if (ghost) { ghost.remove(); if (over) moveSession(from, over.dataset.iso); return; }
+      // 끌지 않고 탭: 고르기 모드 (다시 탭하면 해제, 다른 날 손잡이를 탭하면 그 날과 바꿈)
+      if (dragPick && dragPick !== from) { const a = dragPick; dragPick = null; moveSession(a, from); return; }
+      dragPick = dragPick === from ? null : from;
+      grid.querySelectorAll('.picked').forEach((x) => x.classList.remove('picked'));
+      if (dragPick) src.classList.add('picked');
+    };
+    h.addEventListener('pointermove', onMove);
+    h.addEventListener('pointerup', onUp);
+    h.addEventListener('pointercancel', onUp);
+  }));
 }
 
 // ---------- 오늘 ----------
@@ -307,6 +386,7 @@ function renderToday() {
   $('#tab-today').querySelectorAll('[data-pullto]').forEach((b) => b.addEventListener('click', () => {
     const u = upcoming.find((x) => x.iso === b.dataset.pullto);
     if (!u) return;
+    if (state.coach.moves?.[today]) delete state.coach.moves[today]; // 드래그로 옮긴 오늘은 당기기 기준에서 제외
     const base = state.coach.pulls || [];
     let k = 1;
     while (k < 4 && rotationOf(state.settings.startDate, now, state.coach.skips || [], [...base, ...Array(k).fill(today)]).key !== u.key) k++;

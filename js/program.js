@@ -96,6 +96,24 @@ export function rotationOf(startDate, date, skips = [], pulls = []) {
   return ROTATION[((n % 4) + 4) % 4];
 }
 
+// 주간 화면에서 드래그로 옮긴 세션 (날짜 → 로테이션 키). 미루기·당기기로 정한 로테이션 위에 덮어씀
+const BY_KEY = Object.fromEntries([...ROTATION, SKIPPED].map((r) => [r.key, r]));
+export function rotationAt(settings, date, coachState = {}) {
+  const base = rotationOf(settings.startDate, date, coachState.skips || [], coachState.pulls || []);
+  const k = coachState.moves?.[isoOf(date)];
+  return k && BY_KEY[k] && k !== base.key ? { ...BY_KEY[k], moved: true } : base;
+}
+/** 두 날짜의 웨이트 세션 맞바꾸기 → 새 moves (원래 로테이션과 같아진 날은 덮어쓰기 제거) */
+export function swapSessions(settings, coachState, isoA, isoB) {
+  const at = (iso) => new Date(iso + 'T12:00:00');
+  const ka = rotationAt(settings, at(isoA), coachState).key;
+  const kb = rotationAt(settings, at(isoB), coachState).key;
+  const moves = { ...(coachState.moves || {}) };
+  const base = (iso) => rotationOf(settings.startDate, at(iso), coachState.skips || [], coachState.pulls || []).key;
+  for (const [iso, k] of [[isoA, kb], [isoB, ka]]) { if (k === base(iso)) delete moves[iso]; else moves[iso] = k; }
+  return moves;
+}
+
 function buildRun(kind, km, wave, pc) {
   const pr = (r) => `${fmtPace(r[0])}~${fmtPace(r[1])}/km`;
   if (kind === 'easy') return { title: '이지 런', km, detail: `${km}km 편하게 (대화 가능한 강도, 심박 Z2)`, pace: pr(pc.easy), runType: 'easy' };
@@ -208,7 +226,7 @@ export function buildWeek(settings, weekIdx = 0, stats = null, coach = null) {
     const date = new Date(start);
     date.setDate(start.getDate() + weekIdx * 7 + i);
     const name = DAY_NAMES[(date.getDay() + 6) % 7];
-    const rotation = rotationOf(settings.startDate, date, coach?.state?.coach?.skips || [], coach?.state?.coach?.pulls || []);
+    const rotation = rotationAt(settings, date, coach?.state?.coach || {});
     const items = [];
     const extraAcc = [];
     if (coach) {
@@ -255,9 +273,7 @@ export function buildWeek(settings, weekIdx = 0, stats = null, coach = null) {
       });
     }
     // 러닝은 실제 웨이트 로테이션(미루기·당기기 반영)에 맞춰 하체와 겹치지 않게 배치
-    const sk = coach?.state?.coach?.skips || [];
-    const pl = coach?.state?.coach?.pulls || [];
-    const near = (k) => { const x = new Date(date); x.setDate(date.getDate() + k); return runKeyOf(rotationOf(settings.startDate, x, sk, pl)); };
+    const near = (k) => { const x = new Date(date); x.setDate(date.getDate() + k); return runKeyOf(rotationAt(settings, x, coach?.state?.coach || {})); };
     return { dayIdx: i, name, date, rotation, runKey: runKeyOf(rotation), prevKey: near(-1), nextKey: near(1), items };
   });
 
