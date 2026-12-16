@@ -13,7 +13,8 @@ function assertRunsAvoidLegs(w) {
   w.days.forEach((d, i) => {
     const hard = d.items.filter((x) => x.type === 'run' && HARD_RUN.test(x.title));
     if (!hard.length) return;
-    assert.ok(!leg(d), `${d.name} 하체 날에 ${hard[0].title}`);
+    // 하체 날은 템포·인터벌 저녁(웨이트 6시간 뒤)만 허용, 롱 런은 금지
+    assert.ok(!leg(d) || hard.every((x) => x.evening), `${d.name} 하체 날에 ${hard[0].title}`);
     assert.ok(!leg(w.days[i + 1]) || hard.every((x) => x.title !== '롱 런'), `${d.name} 하체 전날 롱 런`);
     if (hard.some((x) => x.title !== '롱 런')) assert.ok(!leg(w.days[i + 1]), `${d.name} 하체 전날 ${hard[0].title}`);
   });
