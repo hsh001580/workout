@@ -424,3 +424,11 @@ test('주간 드래그: 두 날 세션 맞바꾸기, 러닝은 바뀐 하체 일
   // 다시 바꾸면 원래대로 → 덮어쓰기 없음
   assert.deepEqual(swapSessions(s, c2, '2026-12-16', '2026-12-18'), {});
 });
+
+test('로테이션 다시 시작: 그날부터 고른 세션으로, 이전 날은 그대로', () => {
+  const s = { ...settings, startDate: '2026-12-14' };
+  const cs = { pulls: ['2026-12-16', '2026-12-16'], rotationStart: { date: '2026-12-18', key: 'B' } };
+  const keys = Array.from({ length: 10 }, (_, i) => rotationAt(s, new Date(2026, 11, 14 + i, 12), cs).key).join('');
+  // 월A 화B 수(당기기 2번)A 목B | 금부터 B C D, 다음 주 월 A 화 B 수 C
+  assert.equal(keys, 'ABABBCDABC');
+});

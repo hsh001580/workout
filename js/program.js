@@ -98,8 +98,20 @@ export function rotationOf(startDate, date, skips = [], pulls = []) {
 
 // 주간 화면에서 드래그로 옮긴 세션 (날짜 → 로테이션 키). 미루기·당기기로 정한 로테이션 위에 덮어씀
 const BY_KEY = Object.fromEntries([...ROTATION, SKIPPED].map((r) => [r.key, r]));
+// 로테이션 다시 시작 (coach.rotationStart = {date, key}): 그날부터 key 세션으로 새로 시작 (블록 주차는 그대로)
+export function baseRotation(settings, date, coachState = {}) {
+  const rs = coachState.rotationStart;
+  const iso = isoOf(date);
+  if (rs?.date && iso >= rs.date && BY_KEY[rs.key]) {
+    const r = rotationOf(rs.date, date, coachState.skips || [], coachState.pulls || []);
+    if (r.skipped) return r;
+    const i = (ROTATION.findIndex((x) => x.key === r.key) + ROTATION.findIndex((x) => x.key === rs.key)) % 4;
+    return ROTATION[i];
+  }
+  return rotationOf(settings.startDate, date, coachState.skips || [], coachState.pulls || []);
+}
 export function rotationAt(settings, date, coachState = {}) {
-  const base = rotationOf(settings.startDate, date, coachState.skips || [], coachState.pulls || []);
+  const base = baseRotation(settings, date, coachState);
   const k = coachState.moves?.[isoOf(date)];
   return k && BY_KEY[k] && k !== base.key ? { ...BY_KEY[k], moved: true } : base;
 }
@@ -109,7 +121,7 @@ export function swapSessions(settings, coachState, isoA, isoB) {
   const ka = rotationAt(settings, at(isoA), coachState).key;
   const kb = rotationAt(settings, at(isoB), coachState).key;
   const moves = { ...(coachState.moves || {}) };
-  const base = (iso) => rotationOf(settings.startDate, at(iso), coachState.skips || [], coachState.pulls || []).key;
+  const base = (iso) => baseRotation(settings, at(iso), coachState).key;
   for (const [iso, k] of [[isoA, kb], [isoB, ka]]) { if (k === base(iso)) delete moves[iso]; else moves[iso] = k; }
   return moves;
 }
