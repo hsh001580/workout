@@ -1,7 +1,7 @@
 // 오프라인 실행용 서비스 워커
 // - 앱 파일(같은 출처): 네트워크 우선 → 배포 즉시 새 버전, 오프라인이면 캐시
 // - MediaPipe 라이브러리·모델(버전 고정 CDN): 캐시 우선 → 두 번째부터 빠르게, 오프라인에서도 자세 평가
-const APP = 'app-v4';
+const APP = 'app-v5';
 const CDN = 'cdn-v1';
 const CORE = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',

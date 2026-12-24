@@ -1,5 +1,5 @@
 import { load, save, todayISO, uid, defaultState, migrateSettings } from './storage.js';
-import { buildWeek, weekIndex, sessionFor, rotationAt, swapSessions, fmtPace, fmtDuration, parseTime } from './program.js';
+import { buildWeek, weekIndex, sessionFor, scheduleRange, swapSessions, fmtPace, fmtDuration, parseTime } from './program.js';
 import { CHECKLIST, checklistScore, LIFT_LABEL } from './form-analysis.js';
 import { evaluateForm, VIEWS } from './form-eval.js';
 import { getThresholds, PRESETS, THRESHOLD_META } from './thresholds.js';
@@ -117,7 +117,7 @@ let viewWeek = weekIndex(state.settings.startDate);
 $('#prevWeek').addEventListener('click', () => { viewWeek = Math.max(0, viewWeek - 1); renderWeek(); });
 $('#nextWeek').addEventListener('click', () => { viewWeek += 1; renderWeek(); });
 
-function itemHTML(it, idKey) {
+function itemHTML(it, idKey, rotKey) {
   const done = idKey && state.done[idKey];
   return `<div class="item ${it.type}">
     <div class="t">${esc(it.title)}</div>
@@ -126,13 +126,22 @@ function itemHTML(it, idKey) {
     ${it.note ? `<div class="n">${esc(it.note)}</div>` : ''}
     ${it.e1rm ? `<div class="n">추정 1RM ${it.e1rm}kg 기준</div>` : ''}
     ${it.reasons?.length ? `<details class="why"><summary>왜 이렇게 처방했나요?</summary><ul>${it.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul></details>` : ''}
-    ${idKey ? `<label class="inline done-toggle"><input type="checkbox" data-done="${idKey}" ${done ? 'checked' : ''}/> 완료</label>` : ''}
+    ${idKey ? `<label class="inline done-toggle"><input type="checkbox" data-done="${idKey}"${rotKey && (it.type === 'lift' || it.type === 'hyp') && 'ABC'.includes(rotKey) ? ` data-rot="${rotKey}"` : ''} ${done ? 'checked' : ''}/> 완료</label>` : ''}
   </div>`;
 }
 
 function bindDone(root) {
   root.querySelectorAll('[data-done]').forEach((c) => c.addEventListener('change', () => {
     if (c.checked) state.done[c.dataset.done] = true; else delete state.done[c.dataset.done];
+    // 웨이트 항목 완료 체크 = 그날 그 세션을 했음 (일정이 기록 기준으로 이어짐)
+    const rot = c.dataset.rot;
+    if (rot) {
+      const iso = c.dataset.done.slice(0, 10);
+      const h = { ...(state.coach.history || {}) };
+      const any = Object.keys(state.done).some((k) => k.startsWith(iso + '-') && (k.includes('-lift-') || k.includes('-hyp-')));
+      if (c.checked) h[iso] = rot; else if (!any && h[iso] === rot) delete h[iso];
+      state.coach.history = h;
+    }
     persist();
   }));
 }
@@ -159,10 +168,10 @@ function renderWeek() {
   $('#cancelDeload')?.addEventListener('click', () => cancelDeload(viewWeek));
   const today = todayISO();
   const isos = w.days.map((d) => todayISO(d.date));
-  const movedHere = isos.filter((x) => state.coach.moves?.[x]);
-  $('#weekMeta').insertAdjacentHTML('beforeend', `<br><span class="muted small">⠿ 손잡이를 끌어 다른 날에 놓으면 두 날의 웨이트 세션이 바뀝니다 (오늘 이후만, 탭해서 고른 뒤 다른 날 탭도 가능). 러닝은 하체 일정에 맞춰 자동 재배치.</span>${movedHere.length ? ` <button class="link" id="resetMoves">이번 주 옮긴 것 되돌리기</button>` : ''}`);
+  const movedHere = isos.filter((x) => x >= today && state.coach.plan?.[x]);
+  $('#weekMeta').insertAdjacentHTML('beforeend', `<br><span class="muted small">⠿ 손잡이를 끌어 다른 날에 놓으면 두 날의 웨이트 세션이 바뀝니다 (오늘 이후만, 탭해서 고른 뒤 다른 날 탭도 가능). 러닝은 하체 일정에 맞춰 자동 재배치.</span>${movedHere.length ? ` <button class="link" id="resetMoves">이번 주 바꾼 일정 되돌리기</button>` : ''}`);
   $('#resetMoves')?.addEventListener('click', () => {
-    for (const x of movedHere) delete state.coach.moves[x];
+    for (const x of movedHere) delete state.coach.plan[x];
     persist();
     renderWeek();
   });
@@ -171,8 +180,8 @@ function renderWeek() {
     const movable = iso >= today;
     return `<div class="day ${d.rest ? 'rest' : ''} ${iso === today ? 'today' : ''}" data-iso="${iso}" ${movable ? 'data-movable="1"' : ''}>
       <header><b>${movable ? `<button class="drag" data-drag="${iso}" aria-label="${d.name}요일 세션 옮기기" title="끌어서 옮기기">⠿</button> ` : ''}${d.name} <span class="muted">${fmtDate(d.date)}</span></b>
-        <span class="badge rot-${d.rotation.key}">${esc(d.rotation.title)}${d.rotation.moved ? ' · 옮김' : ''}</span></header>
-      ${d.rest ? '<div class="muted">완전 휴식 · 가벼운 걷기·모빌리티</div>' : d.items.map((it, i) => itemHTML(it, `${iso}-${it.type}-${it.lift || it.runType || i}`)).join('')}
+        <span class="badge rot-${d.rotation.key}">${esc(d.rotation.title)}${d.rotation.moved ? ' · 바꿈' : ''}${d.rotation.done && iso < today ? ' ✓' : ''}</span></header>
+      ${d.rest ? '<div class="muted">완전 휴식 · 가벼운 걷기·모빌리티</div>' : d.items.map((it, i) => itemHTML(it, `${iso}-${it.type}-${it.lift || it.runType || i}`, d.rotation.key)).join('')}
     </div>`;
   }).join('');
   bindDone($('#weekGrid'));
@@ -183,8 +192,8 @@ function renderWeek() {
 let dragPick = null;
 function moveSession(from, to) {
   if (!from || !to || from === to) return;
-  state.coach.moves = swapSessions(state.settings, state.coach, from, to);
-  if (!Object.keys(state.coach.moves).length) delete state.coach.moves;
+  state.coach.plan = swapSessions(state.settings, state, from, to);
+  if (!Object.keys(state.coach.plan).length) delete state.coach.plan;
   persist();
   renderWeek();
 }
@@ -249,6 +258,12 @@ function bindWeekDrag() {
 }
 
 // ---------- 오늘 ----------
+// 자세 기록의 처방: 기록 날짜의 세션, 그날이 못 한 날이면(세션이 넘어감) 오늘 세션의 처방
+function formRx(lift) {
+  const find = (d) => sessionFor(state.settings, d, stats(), coachCtx()).items.find((i) => i.type === 'lift' && i.lift === lift && !i.variation);
+  return find(formDateObj()) || find(new Date());
+}
+
 function renderToday() {
   const today = todayISO();
   const now = new Date();
@@ -260,74 +275,31 @@ function renderToday() {
   const formToday = state.formLogs.filter((l) => l.date === today);
   const runToday = state.runLogs.filter((l) => l.date === today);
 
-  // 세션 조정: 미루기·당기기. 상황에 상관없이 항상 '세션 조정' 메뉴에서 쓸 수 있고, 어제를 놓친 게 확실하면 위에 안내
-  const skips = state.coach.skips || [];
-  const pulls = state.coach.pulls || [];
+  // 일정 조정 (기록 기준): 지난 날은 실제로 한 것, 못 한 세션은 자동으로 다음 날로 넘어옴
   const dayOff = (k) => { const d = new Date(now); d.setDate(now.getDate() + k); return d; };
-  // 지난 6일 중 웨이트 예정이던 날 (기록 여부 상관없이 직접 고를 수 있게). 기록 없는 날은 안내에도 표시
-  const liftLogged = (iso) => state.formLogs.some((f) => f.date === iso) || Object.keys(state.done).some((k) => k.startsWith(iso + '-') && k.includes('-lift-'));
-  const recent = [];
-  for (let k = 1; k <= 6; k++) {
-    const d = dayOff(-k);
-    const iso = todayISO(d);
-    if (iso < state.settings.startDate) break;
-    if (skips.includes(iso)) continue;
-    const ss = sessionFor(state.settings, d, stats(), coachCtx());
-    const li = ss.items.find((i) => i.type === 'lift' && !i.variation);
-    if (li) recent.push({ iso, name: ss.name, title: ss.rotation.title, lift: li.lift, logged: liftLogged(iso) });
-  }
-  // 어제부터 이어진 기록 없는 웨이트 날들 (가장 최근 기록 이후)
-  const unlogged = [];
-  for (const r of recent) { if (r.logged) break; unlogged.push(r); }
-  const windowStart = todayISO(dayOff(-6));
-  const recentSkipped = skips.filter((d) => d >= windowStart && d < today);
-  const catchupFrom = (iso) => {
-    const add = [];
-    for (let k = 1; k <= 6; k++) { const x = todayISO(dayOff(-k)); if (x < iso) break; add.push(x); }
-    state.coach.skips = [...new Set([...(state.coach.skips || []), ...add])].sort();
-    persist();
-    renderToday();
-  };
-  const dayLabel = (r) => `${r.name}요일(${r.iso.slice(5)}) ${r.title}`;
-  const missed = unlogged.length ? unlogged : null;
-  const todayTouched = formToday.length || Object.keys(state.done).some((k) => k.startsWith(today + '-') && k.includes('-lift-'));
-  const pulledToday = pulls.includes(today);
-  // 앞으로 6일 안의 웨이트 세션 (로테이션별 첫 날만): 골라서 오늘 당겨 하기
-  const upcoming = [];
-  for (let k = 1; k <= 6; k++) {
-    const d = dayOff(k);
-    const ns = sessionFor(state.settings, d, stats(), coachCtx());
-    if (ns.items.some((i) => i.type === 'lift' || i.lift) && ns.rotation.key !== s.rotation.key && !upcoming.some((u) => u.key === ns.rotation.key)) {
-      upcoming.push({ iso: todayISO(d), key: ns.rotation.key, label: `${todayISO(d).slice(5)}(${ns.name}) ${ns.rotation.title}` });
-    }
-  }
-  // 오늘 날짜로 들어간 기록 (실제로는 어제 한 운동일 때 어제로 옮기기)
-  const yesterday = todayISO(dayOff(-1));
-  const todayDoneKeys = Object.keys(state.done).filter((k) => k.startsWith(today + '-') && k.includes('-lift-'));
+  const DOW = (iso) => '일월화수목금토'[new Date(iso + 'T12:00:00').getDay()];
+  const dayName = (iso) => (iso === todayISO(dayOff(-1)) ? '어제' : iso === todayISO(dayOff(-2)) ? '그제' : `${DOW(iso)}요일`);
+  const KEY_TITLE = { A: '오버헤드프레스 + 스쿼트', B: '벤치 + 데드리프트', C: '등 + 팔 + 오버헤드프레스' };
+  const KEY_LIFT = { A: 'squat', B: 'bench', C: 'ohp' };
+  const plan = state.coach.plan || {};
+  const recentSched = scheduleRange(state.settings, state, todayISO(dayOff(-3)), today);
+  // 기록 없이 지나간 운동 날 (안 했음으로 확인한 날 제외)
+  const missedDays = Object.entries(recentSched).filter(([d, r]) => d < today && r.key === 'S' && state.coach.history?.[d] !== '-').map(([d, r]) => ({ iso: d, due: r.due })).reverse();
+  const todayDoneKeys = Object.keys(state.done).filter((k) => k.startsWith(today + '-') && (k.includes('-lift-') || k.includes('-hyp-')));
+  const todayTouched = formToday.length > 0 || todayDoneKeys.length > 0;
   const opts = [];
-  if (s.rotation.skipped) opts.push(`<li>오늘 웨이트를 내일로 미뤘습니다. <button class="link" data-adj="unskip-today">미루기 취소</button></li>`);
-  if (pulledToday) opts.push(`<li>앞의 웨이트 세션을 오늘로 당겼습니다 (오늘: ${esc(s.rotation.title)}). <button class="link" data-adj="unpull-today">당기기 취소</button></li>`);
-  if (todayTouched) opts.push(`<li>오늘 날짜로 기록 ${formToday.length + (formToday.length ? 0 : todayDoneKeys.length)}개가 있습니다. 실제로는 어제 한 운동이라면 <button class="ghost" data-adj="move-yesterday">오늘 기록 → 어제(${yesterday.slice(5)})로 옮기기</button></li>`);
-  if (recentSkipped.length) opts.push(`<li>최근 ${recentSkipped.length}일의 웨이트를 미뤘습니다. <button class="link" data-adj="undo-catchup">모두 취소</button></li>`);
-  for (const r of recent) opts.push(`<li><button class="ghost" data-catchup="${r.iso}">${esc(dayLabel(r))} 오늘 하기</button> <button class="link" data-go="form" data-date="${r.iso}" data-lift="${r.lift}">그날 했음 → 그 날짜로 기록</button>${r.logged ? ' <span class="muted">(기록 있음)</span>' : ''}</li>`);
-  if (lifts.length && !todayTouched && !s.rotation.skipped) opts.push(`<li><button class="ghost" data-adj="skip-today">오늘 웨이트 → 내일로 미루기</button></li>`);
-  if (!s.rotation.skipped && !todayTouched) for (const u of upcoming) opts.push(`<li><button class="ghost" data-pullto="${u.iso}">${esc(u.label)} 세션 오늘 하기</button> <span class="muted">이후 로테이션이 그만큼 앞당겨짐</span></li>`);
-  else if (!s.rotation.skipped && todayTouched && upcoming.length) opts.push(`<li class="muted">다른 날 세션을 오늘 하려면: 오늘 기록이 어제 것이면 먼저 어제로 옮기세요.</li>`);
-  // 로테이션 다시 시작: 일정이 꼬였을 때 오늘부터 고른 세션으로 새로 (다음 주 월요일이 A가 되는 선택 추천)
-  const weekStartIso = todayISO(dayOff(-((now.getDay() + 6) % 7)));
-  const weekLifts = {};
-  for (const f of state.formLogs) if (f.date >= weekStartIso && f.date < today && !f.variation) (weekLifts[f.lift] ||= new Set()).add(f.date);
-  const weekCount = ['squat', 'bench', 'deadlift'].map((l) => `${LIFT_KO[l]} ${weekLifts[l]?.size || 0}회`).join(' · ');
-  const toMonday = (8 - now.getDay()) % 7 || 7;
-  const KEYS = ['A', 'B', 'C', 'D'];
-  const recKey = KEYS[((4 - (toMonday % 4)) % 4)];
-  const restartPreview = (key) => {
-    const cs = { ...state.coach, rotationStart: { date: today, key }, skips: (state.coach.skips || []).filter((d) => d < today), pulls: (state.coach.pulls || []).filter((d) => d < today), moves: Object.fromEntries(Object.entries(state.coach.moves || {}).filter(([d]) => d < today)) };
-    return Array.from({ length: Math.min(4, toMonday + 1) }, (_, k) => { const d = dayOff(k); return `${'일월화수목금토'[d.getDay()]} ${rotationAt(state.settings, d, cs).title}`; }).join(' → ');
-  };
-  opts.push(`<li><b>일정이 꼬였으면 오늘부터 로테이션 다시 시작</b> <span class="muted">(이번 주 기록: ${weekCount})</span><ul class="plain">${KEYS.map((k) => `<li><button class="ghost" data-restart="${k}">${esc(restartPreview(k))}</button>${k === recKey ? ' <span class="muted">← 다음 주 월요일부터 정상(A)</span>' : ''}</li>`).join('')}</ul></li>`);
-  const skipHTML = `${missed ? `<div class="notice">최근 웨이트 기록이 없습니다.<br><b>운동은 했는데 기록만 못 했다면</b> → 그 날짜로 기록 (로테이션 그대로)<div class="row wrap">${missed.slice(0, 3).map((r) => `<button class="ghost" data-go="form" data-date="${r.iso}" data-lift="${r.lift}">${esc(dayLabel(r))} 기록</button>`).join('')}</div><b>운동을 못 했다면</b> → 오늘 이어서 하기 (이후 로테이션이 거기서부터, 러닝도 하체 일정에 맞춰 재배치)<div class="row wrap">${missed.slice(0, 3).map((r) => `<button class="primary" data-catchup="${r.iso}">${esc(dayLabel(r))} 오늘 하기</button>`).join('')}</div></div>` : ''}
-    ${opts.length ? `<details class="adjust"${s.rotation.skipped || pulledToday ? ' open' : ''}><summary>세션 조정 (미루기·당기기)</summary><ul class="fb plain">${opts.join('')}</ul><p class="muted small">웨이트 로테이션이 바뀌면 러닝도 하체(스쿼트·데드) 날과 겹치지 않게 다시 배치됩니다. 운동은 했는데 기록만 늦었다면 '그 날짜로 기록'을 쓰세요 (로테이션이 밀리지 않음).</p></details>` : ''}`;
+  if (todayTouched) {
+    const back = [1, 2, 3].map((k) => todayISO(dayOff(-k)));
+    opts.push(`<li>오늘 날짜로 들어간 기록이 실제로는 다른 날 한 운동이면 옮기세요 (일정이 그에 맞게 다시 정리됨):<div class="row wrap">${back.map((d) => `<button class="ghost" data-moveto="${d}">${dayName(d)}(${d.slice(5)})로 옮기기</button>`).join('')}</div></li>`);
+  } else {
+    const others = ['A', 'B', 'C'].filter((k) => k !== s.rotation.key);
+    opts.push(`<li>오늘 다른 세션 하기:<div class="row wrap">${others.map((k) => `<button class="ghost" data-plan="${k}">${esc(KEY_TITLE[k])}</button>`).join('')}${s.rotation.key !== 'R' && s.rotation.key !== 'D' ? '<button class="ghost" data-plan="R">오늘 쉬기 (세션은 내일로)</button>' : ''}</div><span class="muted small">고른 세션만 순서에서 빠지고 나머지는 그대로 이어집니다.</span></li>`);
+  }
+  if (plan[today] && !todayTouched) opts.unshift(`<li>오늘 일정을 바꿨습니다 (${esc(s.rotation.title)}). <button class="link" data-plan="">원래대로</button></li>`);
+  const futurePlans = Object.keys(plan).filter((d) => d >= today);
+  if (futurePlans.length) opts.push(`<li class="muted">바꾼 일정 ${futurePlans.length}일 · <button class="link" data-adj="reset-plan">모두 원래 순서로</button></li>`);
+  const skipHTML = `${missedDays.length ? `<div class="notice">${missedDays.map((m) => `<div><b>${dayName(m.iso)}(${m.iso.slice(5)}) ${esc(KEY_TITLE[m.due] || '')}</b> 기록이 없어 ${m === missedDays[0] && s.rotation.key === m.due ? '오늘로' : '다음 날로'} 넘어왔습니다.<div class="row wrap"><button class="ghost" data-did="${m.iso}" data-key="${m.due}">그날 했음</button><button class="link" data-go="form" data-date="${m.iso}" data-lift="${KEY_LIFT[m.due]}">그날 날짜로 자세 기록</button><button class="link" data-didnt="${m.iso}">안 했음 (알림 닫기)</button></div></div>`).join('')}</div>` : ''}
+    <details class="adjust"${plan[today] ? ' open' : ''}><summary>일정 조정</summary><ul class="fb plain">${opts.join('')}</ul><p class="muted small">일정은 기록을 기준으로 자동 정리됩니다: 못 한 세션은 다음 날로 넘어오고, 늦게 기록했으면 '날짜'를 그날로 바꿔 기록하면 그 뒤 일정이 맞춰집니다. 앞으로의 날은 주간 화면에서 끌어서 바꿀 수 있고, 러닝은 하체 일정에 맞춰 자동 재배치됩니다.</p></details>`;
   const pullHTML = '';
 
   let todo = '';
@@ -368,7 +340,7 @@ function renderToday() {
       <h2>${esc(s.name)}요일 · ${esc(s.rotation.title)}</h2>
       <p class="muted">${today} · ${wIdx + 1}주차 · ${esc(w.wave.name)}</p>
       ${skipHTML}${pullHTML}
-      ${s.rest ? '<p>오늘은 완전 휴식일입니다. 수면, 단백질, 가벼운 모빌리티에 집중하세요.</p>' : s.items.map((it, i) => itemHTML(it, `${today}-${it.type}-${it.lift || it.runType || i}`)).join('')}
+      ${s.rest ? '<p>오늘은 완전 휴식일입니다. 수면, 단백질, 가벼운 모빌리티에 집중하세요.</p>' : s.items.map((it, i) => itemHTML(it, `${today}-${it.type}-${it.lift || it.runType || i}`, s.rotation.key)).join('')}
     </div>
     ${ck ? checkinCard : ''}
     ${todo ? `<div class="card"><h2>오늘 할 일</h2><ul class="fb">${todo}</ul></div>` : ''}
@@ -379,58 +351,34 @@ function renderToday() {
   `;
   bindDone($('#tab-today'));
   $('#cancelDeloadToday')?.addEventListener('click', () => cancelDeload(wIdx));
-  const toggle = (key, iso, on) => {
-    const list = new Set(state.coach[key] || []);
-    if (on) list.add(iso); else list.delete(iso);
-    state.coach[key] = [...list].sort();
+  const T = $('#tab-today');
+  const setPlan = (iso, k) => {
+    state.coach.plan = { ...(state.coach.plan || {}) };
+    if (k) state.coach.plan[iso] = k; else delete state.coach.plan[iso];
+    if (!Object.keys(state.coach.plan).length) delete state.coach.plan;
     persist();
     renderToday();
   };
-  const ADJ = {
-    'skip-today': () => confirm('오늘 웨이트를 내일로 미룰까요? 이후 웨이트 로테이션이 하루씩 밀립니다.') && toggle('skips', today, true),
-    'unskip-today': () => toggle('skips', today, false),
-    'undo-catchup': () => { state.coach.skips = (state.coach.skips || []).filter((d) => !recentSkipped.includes(d)); persist(); renderToday(); },
-    'move-yesterday': () => {
-      const wasSkipped = (state.coach.skips || []).includes(yesterday);
-      if (!confirm(`오늘 날짜의 웨이트 기록을 어제(${yesterday})로 옮길까요?${wasSkipped ? ' 어제는 미룬 날로 되어 있어서, 미루기도 함께 취소합니다 (어제 운동한 것으로).' : ''}`)) return;
-      state.formLogs.forEach((f) => { if (f.date === today) f.date = yesterday; });
-      for (const k of todayDoneKeys) { delete state.done[k]; state.done[yesterday + k.slice(today.length)] = true; }
-      if (wasSkipped) state.coach.skips = state.coach.skips.filter((d) => d !== yesterday);
-      applyAutoDeload();
-      persist();
-      renderToday();
-    },
-    'unpull-today': () => toggle('pulls', today, false),
-  };
-  $('#tab-today').querySelectorAll('[data-adj]').forEach((b) => b.addEventListener('click', () => ADJ[b.dataset.adj]?.()));
-  $('#tab-today').querySelectorAll('[data-restart]').forEach((b) => b.addEventListener('click', () => {
-    const key = b.dataset.restart;
-    if (!confirm(`오늘부터 로테이션을 다시 시작할까요?\n${restartPreview(key)} …\n오늘 이후의 미루기·당기기·옮기기는 지워집니다. (블록 주차와 기록은 그대로)`)) return;
-    state.coach.rotationStart = { date: today, key };
-    state.coach.skips = (state.coach.skips || []).filter((d) => d < today);
-    state.coach.pulls = (state.coach.pulls || []).filter((d) => d < today);
-    if (state.coach.moves) for (const d of Object.keys(state.coach.moves)) if (d >= today) delete state.coach.moves[d];
+  const setHistory = (iso, k) => { state.coach.history = { ...(state.coach.history || {}), [iso]: k }; persist(); renderToday(); };
+  T.querySelectorAll('[data-plan]').forEach((b) => b.addEventListener('click', () => setPlan(today, b.dataset.plan)));
+  T.querySelectorAll('[data-did]').forEach((b) => b.addEventListener('click', () => setHistory(b.dataset.did, b.dataset.key)));
+  T.querySelectorAll('[data-didnt]').forEach((b) => b.addEventListener('click', () => setHistory(b.dataset.didnt, '-')));
+  T.querySelector('[data-adj="reset-plan"]')?.addEventListener('click', () => {
+    if (!confirm('앞으로 바꾼 일정을 모두 지우고 원래 순서로 돌릴까요?')) return;
+    for (const d of Object.keys(state.coach.plan || {})) if (d >= today) delete state.coach.plan[d];
     persist();
     renderToday();
-  }));
-  // 고른 날의 세션을 오늘 하기: 오늘 날짜를 당기기에 n번 넣어 로테이션을 n단계 앞당김
-  $('#tab-today').querySelectorAll('[data-pullto]').forEach((b) => b.addEventListener('click', () => {
-    const u = upcoming.find((x) => x.iso === b.dataset.pullto);
-    if (!u) return;
-    if (state.coach.moves?.[today]) delete state.coach.moves[today]; // 드래그로 옮긴 오늘은 당기기 기준에서 제외
-    const base = state.coach.pulls || [];
-    let k = 1;
-    while (k < 4 && rotationAt(state.settings, now, { ...state.coach, pulls: [...base, ...Array(k).fill(today)] }).key !== u.key) k++;
-    const between = [];
-    for (let j = 0; j < k; j++) { const r = rotationAt(state.settings, now, { ...state.coach, pulls: [...base, ...Array(j).fill(today)] }); if (r.lifts.length || r.secondary) between.push(r.title); }
-    if (!confirm(`${u.label} 세션을 오늘 할까요?${between.length ? ` 오늘 예정이던 ${between.join(', ')}은(는) 건너뜁니다.` : ''} 이후 로테이션이 앞당겨집니다.`)) return;
-    state.coach.pulls = [...base, ...Array(k).fill(today)].sort();
+  });
+  T.querySelectorAll('[data-moveto]').forEach((b) => b.addEventListener('click', () => {
+    const to = b.dataset.moveto;
+    if (!confirm(`오늘 날짜의 웨이트 기록·완료 체크를 ${to}로 옮길까요?`)) return;
+    state.formLogs.forEach((f) => { if (f.date === today) f.date = to; });
+    for (const k of todayDoneKeys) { delete state.done[k]; state.done[to + k.slice(today.length)] = true; }
+    const h = state.coach.history || {};
+    if (h[today]) { h[to] = h[today]; delete h[today]; }
+    applyAutoDeload();
     persist();
     renderToday();
-  }));
-  $('#tab-today').querySelectorAll('[data-catchup]').forEach((b) => b.addEventListener('click', () => {
-    const r = recent.find((x) => x.iso === b.dataset.catchup);
-    if (r && confirm(`${dayLabel(r)} 세션을 오늘 할까요? 그날부터 어제까지는 미룬 것으로 처리됩니다.`)) catchupFrom(r.iso);
   }));
   $('#saveCheckin').addEventListener('click', () => {
     const c = {};
@@ -463,7 +411,7 @@ const formDateObj = () => new Date(formDateISO() + 'T12:00:00');
 function prefillForm() {
   renderChecklist();
   const lift = $('#formLift').value;
-  const it = sessionFor(state.settings, formDateObj(), stats(), coachCtx()).items.find((i) => i.type === 'lift' && i.lift === lift && !i.variation);
+  const it = formRx(lift);
   if (it) { $('#formReps').value = it.reps; $('#formWeight').value = it.kg; $('#formSets').value = it.sets || 1; }
 }
 function updateGuide() {
@@ -760,7 +708,7 @@ function finishEval(video, c) {
   }
   missed.forEach((m) => tips.push({ level: 'warn', text: `다음 세트 집중 큐: ${m}` }));
 
-  const rx = sessionFor(state.settings, formDateObj(), stats(), coachCtx()).items.find((i) => i.type === 'lift' && i.lift === lift && !i.variation);
+  const rx = formRx(lift);
   const issueCount = {};
   if (video?.ok) {
     [...video.summary, ...video.reps.flatMap((r) => r.issues)].forEach((i) => {

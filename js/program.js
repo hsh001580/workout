@@ -83,47 +83,107 @@ export function weekIndex(startDate, date = new Date()) {
   return Math.max(0, Math.floor(daysBetween(startDate, date) / 7));
 }
 
-// 웨이트를 못 한 날(skips)은 '미룸'으로 비우고 (러닝은 그대로), 그 뒤 로테이션은 하루씩 밀림 (A를 못 했으면 다음 날 A)
-export const SKIPPED = { key: 'S', title: '웨이트 쉼 (다음 날로 미룸)', lifts: [], hyp: [], skipped: true };
+// ───────── 웨이트 일정 ─────────
+// 원칙: 지난 날은 '실제로 한 것'(기록), 오늘·앞으로는 마지막으로 한 세션 다음 순서 (A → B → C → 휴식 → A …)
+//  · 지난 날에 기록이 없으면: 휴식 차례였으면 쉰 것, 운동 차례였으면 '못 함' → 그 세션이 다음 날로 넘어옴
+//  · 오늘·앞으로 날을 바꾸고 싶으면 plan[날짜] = 'A'|'B'|'C'|'D'(세션 바꾸기) 또는 'R'(쉬기, 순서는 그대로)
+//  · 기록 = coach.history[날짜](완료 체크·'했음') > 그날 자세 기록 (스쿼트→A, 벤치·데드→B, OHP 볼륨→C)
+export const MISSED = { key: 'S', title: '못 함 → 다음 날로', lifts: [], hyp: [], skipped: true };
+export const EXTRA_REST = { key: 'R', title: '쉬는 날 (일정 밀림)', lifts: [], hyp: [], skipped: true };
+export const BY_KEY = Object.fromEntries(ROTATION.map((r) => [r.key, r]));
+const SUCC = { A: 'B', B: 'C', C: 'D', D: 'A' };
+const addDaysIso = (iso, k) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + k); return isoOf(d); };
 
-// 당기기(pulls): 쉬는 날에 다음 웨이트 세션을 미리 함 → 그날부터 로테이션이 하루씩 앞당겨짐 (그날의 휴식이 빠짐)
-export function rotationOf(startDate, date, skips = [], pulls = []) {
-  const iso = isoOf(date);
-  if (skips.includes(iso)) return SKIPPED;
-  const n = daysBetween(startDate, date)
-    - skips.filter((d) => d >= startDate && d < iso).length
-    + pulls.filter((d) => d >= startDate && d <= iso && !skips.includes(d)).length;
-  return ROTATION[((n % 4) + 4) % 4];
-}
-
-// 주간 화면에서 드래그로 옮긴 세션 (날짜 → 로테이션 키). 미루기·당기기로 정한 로테이션 위에 덮어씀
-const BY_KEY = Object.fromEntries([...ROTATION, SKIPPED].map((r) => [r.key, r]));
-// 로테이션 다시 시작 (coach.rotationStart = {date, key}): 그날부터 key 세션으로 새로 시작 (블록 주차는 그대로)
-export function baseRotation(settings, date, coachState = {}) {
+// 예전 달력식 로테이션 (기록이 전혀 없을 때만 씀). rotationStart = {date, key}: 그날부터 key로 다시 시작
+export function calendarKey(settings, iso, coachState = {}) {
   const rs = coachState.rotationStart;
-  const iso = isoOf(date);
-  if (rs?.date && iso >= rs.date && BY_KEY[rs.key]) {
-    const r = rotationOf(rs.date, date, coachState.skips || [], coachState.pulls || []);
-    if (r.skipped) return r;
-    const i = (ROTATION.findIndex((x) => x.key === r.key) + ROTATION.findIndex((x) => x.key === rs.key)) % 4;
-    return ROTATION[i];
+  const [from, k0] = rs?.date && iso >= rs.date && BY_KEY[rs.key] ? [rs.date, rs.key] : [settings.startDate, 'A'];
+  const n = daysBetween(from, new Date(iso + 'T12:00:00')) + 'ABCD'.indexOf(k0);
+  return 'ABCD'[((n % 4) + 4) % 4];
+}
+
+/** 날짜별 실제로 한 웨이트 세션 (A/B/C), '-' = 안 했음 확인 */
+export function liftRecords(state = {}) {
+  const rec = {};
+  const rank = { A: 3, B: 3, C: 1 };
+  const put = (iso, k) => { if (!rec[iso] || rank[k] > rank[rec[iso]]) rec[iso] = k; };
+  for (const f of state.formLogs || []) {
+    if (!f.date) continue;
+    if (f.lift === 'squat') put(f.date, 'A');
+    else if (f.lift === 'bench' || f.lift === 'deadlift') put(f.date, 'B');
+    else if (f.lift === 'ohp') put(f.date, f.variation ? 'C' : 'A');
   }
-  return rotationOf(settings.startDate, date, coachState.skips || [], coachState.pulls || []);
+  for (const k of Object.keys(state.done || {})) {
+    const m = /^(\d{4}-\d{2}-\d{2})-lift-(squat|bench|deadlift)$/.exec(k);
+    if (m && state.done[k]) put(m[1], m[2] === 'squat' ? 'A' : 'B');
+  }
+  for (const [iso, k] of Object.entries(state.coach?.history || {})) if (k === '-' || BY_KEY[k]) rec[iso] = k;
+  return rec;
 }
-export function rotationAt(settings, date, coachState = {}) {
-  const base = baseRotation(settings, date, coachState);
-  const k = coachState.moves?.[isoOf(date)];
-  return k && BY_KEY[k] && k !== base.key ? { ...BY_KEY[k], moved: true } : base;
+
+/** fromIso~toIso 날짜별 웨이트 세션. today 기준으로 지난 날은 기록, 오늘부터는 순서대로 */
+export function scheduleRange(settings, state = {}, fromIso, toIso, todayIso = isoOf(new Date())) {
+  const cs = state.coach || {};
+  const plan = cs.plan || {};
+  const rec = liftRecords(state);
+  const done = (k) => ({ ...BY_KEY[k], done: true });
+  const out = {};
+  // 순서를 이어갈 기준: 최근 5주 안의 첫 기록 (없으면 오늘부터 달력식 로테이션으로 시작)
+  const lookback = [settings.startDate, addDaysIso(todayIso, -35)].sort()[1];
+  const first = Object.keys(rec).filter((d) => d >= lookback && d <= todayIso && BY_KEY[rec[d]]).sort()[0];
+  const walkFrom = first || (todayIso > settings.startDate ? todayIso : settings.startDate);
+  for (let d = fromIso; d <= toIso && d < walkFrom; d = addDaysIso(d, 1)) out[d] = BY_KEY[rec[d]] && rec[d] !== 'D' ? done(rec[d]) : BY_KEY[calendarKey(settings, d, cs)];
+  if (toIso < walkFrom) return out;
+  // 대기열: 앞으로 할 세션 순서. 다른 세션을 먼저 하면 그 세션만 빠지고 나머지 순서는 유지
+  let q = [];
+  const fill = () => { while (q.length < 8) q.push(SUCC[q[q.length - 1]]); };
+  const startAt = (k) => { q = [k]; fill(); };
+  const take = (k) => {
+    if (q[0] === 'D' && k !== 'D') q.shift(); // 휴식 차례에 운동했으면 그 휴식은 건너뜀
+    const i = q.slice(0, 4).indexOf(k);
+    if (i < 0) startAt(SUCC[k]); else { q.splice(i, 1); fill(); }
+  };
+  if (first) startAt(SUCC[rec[first]]); else startAt(calendarKey(settings, walkFrom, cs));
+  for (let d = walkFrom; d <= toIso; d = addDaysIso(d, 1)) {
+    let r;
+    const k = rec[d];
+    const p = d >= todayIso ? plan[d] : null;
+    if (BY_KEY[k] && !(d === first)) { take(k); r = done(k); }
+    else if (d === first) r = done(k);
+    else if (d < todayIso) {
+      // 기록 없는 지난 날: 휴식 차례면 쉰 것, 운동 차례면 못 한 것 (그 세션은 다음 날로)
+      if (q[0] === 'D') { q.shift(); fill(); r = BY_KEY.D; } else r = { ...MISSED, due: q[0] };
+    } else if (p === 'R') {
+      if (q[0] === 'D') { q.shift(); fill(); r = BY_KEY.D; } else r = EXTRA_REST;
+    } else if (BY_KEY[p]) {
+      const natural = q[0];
+      take(p);
+      r = p === natural ? BY_KEY[p] : { ...BY_KEY[p], moved: true };
+    } else { r = BY_KEY[q.shift()]; fill(); }
+    if (d >= fromIso) out[d] = r;
+  }
+  return out;
 }
-/** 두 날짜의 웨이트 세션 맞바꾸기 → 새 moves (원래 로테이션과 같아진 날은 덮어쓰기 제거) */
-export function swapSessions(settings, coachState, isoA, isoB) {
-  const at = (iso) => new Date(iso + 'T12:00:00');
-  const ka = rotationAt(settings, at(isoA), coachState).key;
-  const kb = rotationAt(settings, at(isoB), coachState).key;
-  const moves = { ...(coachState.moves || {}) };
-  const base = (iso) => baseRotation(settings, at(iso), coachState).key;
-  for (const [iso, k] of [[isoA, kb], [isoB, ka]]) { if (k === base(iso)) delete moves[iso]; else moves[iso] = k; }
-  return moves;
+
+export function rotationAt(settings, date, state = {}, todayIso) {
+  const iso = isoOf(date);
+  return scheduleRange(settings, state, iso, iso, todayIso)[iso];
+}
+
+/** 두 날(오늘 이후)의 세션 맞바꾸기 → 새 plan. 사이 날들은 지금 보이는 대로 고정해서 순서가 꼬이지 않게 */
+export function swapSessions(settings, state, isoA, isoB, todayIso = isoOf(new Date())) {
+  const [a, b] = [isoA, isoB].sort();
+  const sched = scheduleRange(settings, state, a, b, todayIso);
+  const plan = { ...(state.coach?.plan || {}) };
+  for (let d = a; d <= b; d = addDaysIso(d, 1)) plan[d] = sched[d].key === 'R' ? 'R' : sched[d].key === 'S' ? 'D' : sched[d].key;
+  [plan[a], plan[b]] = [plan[b], plan[a]];
+  // 원래 순서와 같아진 날은 덮어쓰기 제거
+  const clean = { ...plan };
+  for (let d = a; d <= b; d = addDaysIso(d, 1)) delete clean[d];
+  const natural = scheduleRange(settings, { ...state, coach: { ...(state.coach || {}), plan: clean } }, a, b, todayIso);
+  let same = true;
+  for (let d = a; d <= b; d = addDaysIso(d, 1)) if (plan[d] !== natural[d].key) same = false;
+  return same ? clean : plan;
 }
 
 function buildRun(kind, km, wave, pc) {
@@ -241,11 +301,13 @@ export function buildWeek(settings, weekIdx = 0, stats = null, coach = null) {
   let weeklyKm = Math.round(baseKm * wave.runMul * 2) / 2;
 
   const start = new Date(settings.startDate + 'T00:00:00');
+  const wkIso = (k) => { const d = new Date(start); d.setDate(start.getDate() + weekIdx * 7 + k); return isoOf(d); };
+  const sched = scheduleRange(settings, coach?.state || {}, wkIso(-1), wkIso(7), coach?.today);
   const days = DAY_NAMES.map((_, i) => {
     const date = new Date(start);
     date.setDate(start.getDate() + weekIdx * 7 + i);
     const name = DAY_NAMES[(date.getDay() + 6) % 7];
-    const rotation = rotationAt(settings, date, coach?.state?.coach || {});
+    const rotation = sched[isoOf(date)];
     const items = [];
     const extraAcc = [];
     if (coach) {
@@ -292,7 +354,7 @@ export function buildWeek(settings, weekIdx = 0, stats = null, coach = null) {
       });
     }
     // 러닝은 실제 웨이트 로테이션(미루기·당기기 반영)에 맞춰 하체와 겹치지 않게 배치
-    const near = (k) => { const x = new Date(date); x.setDate(date.getDate() + k); return runKeyOf(rotationAt(settings, x, coach?.state?.coach || {})); };
+    const near = (k) => runKeyOf(sched[wkIso(i + k)]);
     return { dayIdx: i, name, date, rotation, runKey: runKeyOf(rotation), prevKey: near(-1), nextKey: near(1), items };
   });
 

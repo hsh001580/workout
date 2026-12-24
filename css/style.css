@@ -167,6 +167,7 @@ button.link { border: 0; background: none; color: var(--muted); padding: 0; font
 .badge.rot-B { background: color-mix(in srgb, var(--hyp) 18%, transparent); color: var(--hyp); }
 .badge.rot-C { background: color-mix(in srgb, var(--run) 18%, transparent); color: var(--run); }
 .badge.rot-D { background: var(--line); color: var(--muted); }
+.badge.rot-S, .badge.rot-R { background: var(--line); color: var(--muted); font-style: italic; }
 .day header { gap: 8px; }
 .day header .badge { font-size: 0.72rem; white-space: nowrap; }
 details.card > summary { cursor: pointer; list-style: none; }
