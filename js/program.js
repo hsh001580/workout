@@ -87,7 +87,7 @@ export function weekIndex(startDate, date = new Date()) {
 // 원칙: 지난 날은 '실제로 한 것'(기록), 오늘·앞으로는 마지막으로 한 세션 다음 순서 (A → B → C → 휴식 → A …)
 //  · 지난 날에 기록이 없으면: 휴식 차례였으면 쉰 것, 운동 차례였으면 '못 함' → 그 세션이 다음 날로 넘어옴
 //  · 오늘·앞으로 날을 바꾸고 싶으면 plan[날짜] = 'A'|'B'|'C'|'D'(세션 바꾸기) 또는 'R'(쉬기, 순서는 그대로)
-//  · 기록 = coach.history[날짜](완료 체크·'했음') > 그날 자세 기록 (스쿼트→A, 벤치·데드→B, OHP 볼륨→C)
+//  · 기록 = coach.history[날짜](완료 체크·'했음'·직접 고침) > 그날 자세 기록 (스쿼트→A, 벤치·데드→B, OHP만→C)
 export const MISSED = { key: 'S', title: '못 함 → 다음 날로', lifts: [], hyp: [], skipped: true };
 export const EXTRA_REST = { key: 'R', title: '쉬는 날 (일정 밀림)', lifts: [], hyp: [], skipped: true };
 export const BY_KEY = Object.fromEntries(ROTATION.map((r) => [r.key, r]));
@@ -111,7 +111,7 @@ export function liftRecords(state = {}) {
     if (!f.date) continue;
     if (f.lift === 'squat') put(f.date, 'A');
     else if (f.lift === 'bench' || f.lift === 'deadlift') put(f.date, 'B');
-    else if (f.lift === 'ohp') put(f.date, f.variation ? 'C' : 'A');
+    else if (f.lift === 'ohp') put(f.date, 'C'); // OHP만 기록한 날 = C (A날은 스쿼트 기록이 있으니 A로 덮어씀)
   }
   for (const k of Object.keys(state.done || {})) {
     const m = /^(\d{4}-\d{2}-\d{2})-lift-(squat|bench|deadlift)$/.exec(k);
@@ -140,7 +140,8 @@ export function scheduleRange(settings, state = {}, fromIso, toIso, todayIso = i
   const startAt = (k) => { q = [k]; fill(); };
   const take = (k) => {
     if (q[0] === 'D' && k !== 'D') q.shift(); // 휴식 차례에 운동했으면 그 휴식은 건너뜀
-    const i = q.slice(0, 4).indexOf(k);
+    // 다음 3개 안에 있으면 그 세션만 빼고 나머지 순서 유지, 없으면(방금 한 세션 반복 등) 그 세션 다음부터 새로
+    const i = q.slice(0, 3).indexOf(k);
     if (i < 0) startAt(SUCC[k]); else { q.splice(i, 1); fill(); }
   };
   if (first) startAt(SUCC[rec[first]]); else startAt(calendarKey(settings, walkFrom, cs));

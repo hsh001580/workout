@@ -1,5 +1,5 @@
 import { load, save, todayISO, uid, defaultState, migrateSettings } from './storage.js';
-import { buildWeek, weekIndex, sessionFor, scheduleRange, swapSessions, fmtPace, fmtDuration, parseTime } from './program.js';
+import { buildWeek, weekIndex, sessionFor, scheduleRange, liftRecords, swapSessions, fmtPace, fmtDuration, parseTime } from './program.js';
 import { CHECKLIST, checklistScore, LIFT_LABEL } from './form-analysis.js';
 import { evaluateForm, VIEWS } from './form-eval.js';
 import { getThresholds, PRESETS, THRESHOLD_META } from './thresholds.js';
@@ -295,6 +295,21 @@ function renderToday() {
     const others = ['A', 'B', 'C'].filter((k) => k !== s.rotation.key);
     opts.push(`<li>오늘 다른 세션 하기:<div class="row wrap">${others.map((k) => `<button class="ghost" data-plan="${k}">${esc(KEY_TITLE[k])}</button>`).join('')}${s.rotation.key !== 'R' && s.rotation.key !== 'D' ? '<button class="ghost" data-plan="R">오늘 쉬기 (세션은 내일로)</button>' : ''}</div><span class="muted small">고른 세션만 순서에서 빠지고 나머지는 그대로 이어집니다.</span></li>`);
   }
+  // 최근 한 운동 확인·고치기: 앱이 판단한 게 틀리면 직접 골라서 바로잡음 (이후 일정이 그 기준으로 다시 정리)
+  const recs = liftRecords(state);
+  const pastSched = scheduleRange(state.settings, state, todayISO(dayOff(-6)), today);
+  const recRows = Object.keys(pastSched).reverse().map((d) => {
+    const h = state.coach.history?.[d];
+    const auto = recs[d] && recs[d] !== '-' && h === undefined ? recs[d] : null;
+    const cur = h ?? (auto || '');
+    const label = (k) => (k === 'A' ? 'A 스쿼트+OHP' : k === 'B' ? 'B 벤치+데드' : 'C 등+팔+OHP');
+    const autoText = d === today && !auto ? '자동 (아직 기록 없음)' : auto ? `자동: ${label(auto)}` : '자동: 웨이트 안 함';
+    return `<label class="inline">${d === today ? '오늘' : dayName(d)}(${d.slice(5)}) <select data-hist="${d}">
+      <option value=""${cur === '' || (auto && h === undefined) ? ' selected' : ''}>${autoText}</option>
+      ${['A', 'B', 'C'].map((k) => `<option value="${k}"${h === k ? ' selected' : ''}>${label(k)} 했음</option>`).join('')}
+      <option value="-"${h === '-' ? ' selected' : ''}>웨이트 안 함</option></select></label>`;
+  }).join('<br>');
+  opts.push(`<li><b>최근 한 운동</b> <span class="muted small">(틀리면 고르세요 → 앞으로 일정이 그 기준으로 다시 정리)</span><br>${recRows}</li>`);
   if (plan[today] && !todayTouched) opts.unshift(`<li>오늘 일정을 바꿨습니다 (${esc(s.rotation.title)}). <button class="link" data-plan="">원래대로</button></li>`);
   const futurePlans = Object.keys(plan).filter((d) => d >= today);
   if (futurePlans.length) opts.push(`<li class="muted">바꾼 일정 ${futurePlans.length}일 · <button class="link" data-adj="reset-plan">모두 원래 순서로</button></li>`);
@@ -361,6 +376,14 @@ function renderToday() {
   };
   const setHistory = (iso, k) => { state.coach.history = { ...(state.coach.history || {}), [iso]: k }; persist(); renderToday(); };
   T.querySelectorAll('[data-plan]').forEach((b) => b.addEventListener('click', () => setPlan(today, b.dataset.plan)));
+  T.querySelectorAll('[data-hist]').forEach((sel) => sel.addEventListener('change', () => {
+    const h = { ...(state.coach.history || {}) };
+    if (sel.value) h[sel.dataset.hist] = sel.value; else delete h[sel.dataset.hist];
+    state.coach.history = h;
+    persist();
+    renderToday();
+    $('#tab-today details.adjust')?.setAttribute('open', '');
+  }));
   T.querySelectorAll('[data-did]').forEach((b) => b.addEventListener('click', () => setHistory(b.dataset.did, b.dataset.key)));
   T.querySelectorAll('[data-didnt]').forEach((b) => b.addEventListener('click', () => setHistory(b.dataset.didnt, '-')));
   T.querySelector('[data-adj="reset-plan"]')?.addEventListener('click', () => {

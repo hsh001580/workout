@@ -441,3 +441,15 @@ test('일정: 못 한 날은 웨이트 없이 러닝만, 러닝은 실제 하체
   }
 });
 
+
+test('일정: OHP만 기록한 날은 변형 체크 없어도 C, 스쿼트도 있으면 A', () => {
+  const c = st({ formLogs: [flog('2026-12-21', 'squat'), flog('2026-12-22', 'bench'), flog('2026-12-23', 'ohp')] });
+  assert.equal(keysOf(c, '2026-12-23'), 'ABCDABC');
+  const a = st({ formLogs: [flog('2026-12-21', 'ohp'), flog('2026-12-21', 'squat')] });
+  assert.equal(keysOf(a, '2026-12-21').slice(0, 2), 'AB');
+});
+
+test('일정: 같은 세션을 이틀 연속 하면 그 다음 순서부터 다시 (다음 주기 세션을 당겨오지 않음)', () => {
+  const s = st({ formLogs: [flog('2026-12-21', 'squat'), flog('2026-12-22', 'bench'), flog('2026-12-23', 'bench')] });
+  assert.equal(keysOf(s, '2026-12-23'), 'ABBCDAB');
+});
