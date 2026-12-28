@@ -86,7 +86,7 @@ export function weekIndex(startDate, date = new Date()) {
 // ───────── 웨이트 일정 ─────────
 // 원칙: 지난 날은 '실제로 한 것'(기록), 오늘·앞으로는 마지막으로 한 세션 다음 순서 (A → B → C → 휴식 → A …)
 //  · 지난 날에 기록이 없으면: 휴식 차례였으면 쉰 것, 운동 차례였으면 '못 함' → 그 세션이 다음 날로 넘어옴
-//  · 오늘·앞으로 날을 바꾸고 싶으면 plan[날짜] = 'A'|'B'|'C'|'D'(세션 바꾸기) 또는 'R'(쉬기, 순서는 그대로)
+//  · 오늘·앞으로 날을 바꾸고 싶으면 plan[날짜] = 'A'|'B'|'C'|'D'(그 세션으로, 다음 날부터 그 다음 순서) 또는 'R'(쉬기, 세션은 하루 밀림)
 //  · 기록 = coach.history[날짜](완료 체크·'했음'·직접 고침) > 그날 자세 기록 (스쿼트→A, 벤치·데드→B, OHP만→C)
 export const MISSED = { key: 'S', title: '못 함 → 다음 날로', lifts: [], hyp: [], skipped: true };
 export const EXTRA_REST = { key: 'R', title: '쉬는 날 (일정 밀림)', lifts: [], hyp: [], skipped: true };
@@ -138,12 +138,8 @@ export function scheduleRange(settings, state = {}, fromIso, toIso, todayIso = i
   let q = [];
   const fill = () => { while (q.length < 8) q.push(SUCC[q[q.length - 1]]); };
   const startAt = (k) => { q = [k]; fill(); };
-  const take = (k) => {
-    if (q[0] === 'D' && k !== 'D') q.shift(); // 휴식 차례에 운동했으면 그 휴식은 건너뜀
-    // 다음 3개 안에 있으면 그 세션만 빼고 나머지 순서 유지, 없으면(방금 한 세션 반복 등) 그 세션 다음부터 새로
-    const i = q.slice(0, 3).indexOf(k);
-    if (i < 0) startAt(SUCC[k]); else { q.splice(i, 1); fill(); }
-  };
+  // 한 세션(기록이든 직접 고른 것이든) 다음 날은 항상 그 세션의 다음 순서 (A→B→C→휴식→A)
+  const take = (k) => startAt(SUCC[k]);
   if (first) startAt(SUCC[rec[first]]); else startAt(calendarKey(settings, walkFrom, cs));
   for (let d = walkFrom; d <= toIso; d = addDaysIso(d, 1)) {
     let r;
@@ -174,17 +170,22 @@ export function rotationAt(settings, date, state = {}, todayIso) {
 /** 두 날(오늘 이후)의 세션 맞바꾸기 → 새 plan. 사이 날들은 지금 보이는 대로 고정해서 순서가 꼬이지 않게 */
 export function swapSessions(settings, state, isoA, isoB, todayIso = isoOf(new Date())) {
   const [a, b] = [isoA, isoB].sort();
-  const sched = scheduleRange(settings, state, a, b, todayIso);
+  const after = addDaysIso(b, 1);
+  const sched = scheduleRange(settings, state, a, after, todayIso);
+  const fix = (r) => (r.key === 'R' ? 'R' : r.key === 'S' ? 'D' : r.key);
   const plan = { ...(state.coach?.plan || {}) };
-  for (let d = a; d <= b; d = addDaysIso(d, 1)) plan[d] = sched[d].key === 'R' ? 'R' : sched[d].key === 'S' ? 'D' : sched[d].key;
+  // 두 날 사이와 바로 다음 날까지 지금 보이는 대로 고정 → 두 날만 바뀌고 이후 순서는 그대로
+  for (let d = a; d <= after; d = addDaysIso(d, 1)) plan[d] = fix(sched[d]);
   [plan[a], plan[b]] = [plan[b], plan[a]];
-  // 원래 순서와 같아진 날은 덮어쓰기 제거
-  const clean = { ...plan };
-  for (let d = a; d <= b; d = addDaysIso(d, 1)) delete clean[d];
-  const natural = scheduleRange(settings, { ...state, coach: { ...(state.coach || {}), plan: clean } }, a, b, todayIso);
-  let same = true;
-  for (let d = a; d <= b; d = addDaysIso(d, 1)) if (plan[d] !== natural[d].key) same = false;
-  return same ? clean : plan;
+  // 고정할 필요 없는 날(덮어쓰기 없이도 같은 세션)은 정리
+  for (let d = after; d >= a; d = addDaysIso(d, -1)) {
+    const trial = { ...plan };
+    delete trial[d];
+    const st = scheduleRange(settings, { ...state, coach: { ...(state.coach || {}), plan: trial } }, a, addDaysIso(after, 7), todayIso);
+    const cur = scheduleRange(settings, { ...state, coach: { ...(state.coach || {}), plan } }, a, addDaysIso(after, 7), todayIso);
+    if (Object.keys(cur).every((x) => cur[x].key === st[x].key)) delete plan[d];
+  }
+  return plan;
 }
 
 function buildRun(kind, km, wave, pc) {

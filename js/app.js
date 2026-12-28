@@ -169,7 +169,7 @@ function renderWeek() {
   const today = todayISO();
   const isos = w.days.map((d) => todayISO(d.date));
   const movedHere = isos.filter((x) => x >= today && state.coach.plan?.[x]);
-  $('#weekMeta').insertAdjacentHTML('beforeend', `<br><span class="muted small">⠿ 손잡이를 끌어 다른 날에 놓으면 두 날의 웨이트 세션이 바뀝니다 (오늘 이후만, 탭해서 고른 뒤 다른 날 탭도 가능). 러닝은 하체 일정에 맞춰 자동 재배치.</span>${movedHere.length ? ` <button class="link" id="resetMoves">이번 주 바꾼 일정 되돌리기</button>` : ''}`);
+  $('#weekMeta').insertAdjacentHTML('beforeend', `<br><span class="muted small">날마다 '세션'에서 직접 고를 수 있습니다 (고른 다음 날부터 그 다음 순서로 이어짐). ⠿ 손잡이를 끌면 두 날을 맞바꿉니다. 러닝은 하체 일정에 맞춰 자동 재배치.</span>${movedHere.length ? ` <button class="link" id="resetMoves">이번 주 바꾼 일정 되돌리기</button>` : ''}`);
   $('#resetMoves')?.addEventListener('click', () => {
     for (const x of movedHere) delete state.coach.plan[x];
     persist();
@@ -181,11 +181,37 @@ function renderWeek() {
     return `<div class="day ${d.rest ? 'rest' : ''} ${iso === today ? 'today' : ''}" data-iso="${iso}" ${movable ? 'data-movable="1"' : ''}>
       <header><b>${movable ? `<button class="drag" data-drag="${iso}" aria-label="${d.name}요일 세션 옮기기" title="끌어서 옮기기">⠿</button> ` : ''}${d.name} <span class="muted">${fmtDate(d.date)}</span></b>
         <span class="badge rot-${d.rotation.key}">${esc(d.rotation.title)}${d.rotation.moved ? ' · 바꿈' : ''}${d.rotation.done && iso < today ? ' ✓' : ''}</span></header>
+      ${dayPick(iso, today)}
       ${d.rest ? '<div class="muted">완전 휴식 · 가벼운 걷기·모빌리티</div>' : d.items.map((it, i) => itemHTML(it, `${iso}-${it.type}-${it.lift || it.runType || i}`, d.rotation.key)).join('')}
     </div>`;
   }).join('');
   bindDone($('#weekGrid'));
+  bindDayPick();
   bindWeekDrag();
+}
+
+// 날짜별 세션 직접 지정: 지난 날(·기록 있는 오늘) = 실제로 한 것(history), 오늘·앞으로 = 계획(plan)
+const PICK_LABEL = { A: 'A 스쿼트+OHP', B: 'B 벤치+데드', C: 'C 등+팔+OHP' };
+function dayTouched(iso) {
+  return state.formLogs.some((f) => f.date === iso) || Object.keys(state.done).some((k) => k.startsWith(iso + '-') && (k.includes('-lift-') || k.includes('-hyp-')));
+}
+function dayPick(iso, today) {
+  const past = iso < today || (iso === today && dayTouched(iso));
+  const cur = past ? state.coach.history?.[iso] : state.coach.plan?.[iso];
+  const opts = past
+    ? [['', '자동 (기록 기준)'], ...['A', 'B', 'C'].map((k) => [k, `${PICK_LABEL[k]} 했음`]), ['-', '웨이트 안 함']]
+    : [['', '자동 (순서대로)'], ...['A', 'B', 'C'].map((k) => [k, PICK_LABEL[k]]), ['D', '휴식 (다음 날 A)'], ['R', '쉬기 (세션 하루 밀림)']];
+  return `<label class="day-pick muted small">${past ? '한 운동' : '세션'} <select data-pick="${iso}" data-past="${past ? 1 : ''}">${opts.map(([v, t]) => `<option value="${v}"${(cur ?? '') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
+}
+function bindDayPick() {
+  $('#weekGrid').querySelectorAll('[data-pick]').forEach((sel) => sel.addEventListener('change', () => {
+    const key = sel.dataset.past ? 'history' : 'plan';
+    const m = { ...(state.coach[key] || {}) };
+    if (sel.value) m[sel.dataset.pick] = sel.value; else delete m[sel.dataset.pick];
+    if (Object.keys(m).length) state.coach[key] = m; else delete state.coach[key];
+    persist();
+    renderWeek();
+  }));
 }
 
 // 주간 세션 드래그: 마우스·터치 공통(Pointer Events). 손잡이를 끌어 다른 날에 놓거나, 손잡이 탭 → 다른 날 탭
@@ -202,7 +228,7 @@ function bindWeekDrag() {
   const dayAt = (x, y) => document.elementFromPoint(x, y)?.closest('.day[data-movable]');
   if (dragPick) grid.querySelector(`.day[data-iso="${dragPick}"]`)?.classList.add('picked');
   grid.querySelectorAll('.day[data-movable]').forEach((el) => el.addEventListener('click', (e) => {
-    if (!dragPick || e.target.closest('.drag, input, a, button:not(.drag)')) return;
+    if (!dragPick || e.target.closest('.drag, input, select, label, a, button:not(.drag)')) return;
     const from = dragPick;
     dragPick = null;
     moveSession(from, el.dataset.iso);

@@ -404,10 +404,10 @@ test('일정: 완료 체크·"그날 했음"(history)이 자세 기록보다 우
   assert.equal(keysOf(no, '2026-12-23').slice(0, 3), 'ASB');
 });
 
-test('일정: 오늘 다른 세션·쉬기 — 고른 세션만 빠지고 나머지 순서 유지', () => {
+test('일정: 오늘 다른 세션 → 다음 날부터 그 세션의 다음 순서, 쉬기 → 세션 하루 밀림', () => {
   const base = { formLogs: [flog('2026-12-21', 'squat'), flog('2026-12-22', 'bench')] };
-  // 오늘(수) C 차례인데 A를 함 → 목 C, 금 휴식, 토 B
-  assert.equal(keysOf(st({ ...base, coach: { plan: { '2026-12-23': 'A' } } }), '2026-12-23'), 'ABACDBC');
+  // 오늘(수) C 차례인데 A를 함 → 목 B, 금 C, 토 휴식
+  assert.equal(keysOf(st({ ...base, coach: { plan: { '2026-12-23': 'A' } } }), '2026-12-23'), 'ABABCDA');
   // 오늘 쉬기 → C가 내일로
   assert.equal(keysOf(st({ ...base, coach: { plan: { '2026-12-23': 'R' } } }), '2026-12-23'), 'ABRCDAB');
   // 지난 날의 plan은 무시 (기록이 기준)
@@ -452,4 +452,9 @@ test('일정: OHP만 기록한 날은 변형 체크 없어도 C, 스쿼트도 �
 test('일정: 같은 세션을 이틀 연속 하면 그 다음 순서부터 다시 (다음 주기 세션을 당겨오지 않음)', () => {
   const s = st({ formLogs: [flog('2026-12-21', 'squat'), flog('2026-12-22', 'bench'), flog('2026-12-23', 'bench')] });
   assert.equal(keysOf(s, '2026-12-23'), 'ABBCDAB');
+});
+
+test('일정: 사용자 사례 — 어제 A, 오늘 C, 내일 B, 모레 휴식으로 지정 → 그 뒤 A B C 휴식', () => {
+  const s = st({ formLogs: [flog('2026-12-27', 'squat'), flog('2026-12-28', 'ohp')], coach: { plan: { '2026-12-29': 'B', '2026-12-30': 'D' } } });
+  assert.equal(Object.values(scheduleRange(S14, s, '2026-12-27', '2027-01-04', '2026-12-28')).map((r) => r.key).join(''), 'ACBDABCDA');
 });
