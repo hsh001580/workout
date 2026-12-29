@@ -92,7 +92,7 @@ test('통증 부위가 관련되면 대체 운동, 무게 20%↓', () => {
 
 test('컨디션 낮으면 당일 강도·볼륨↓', () => {
   const rx = prescribe('squat', { state: st(), settings, phase: phaseAt(1, {}), date: '2026-11-24', checkin: { sleep: 1, energy: 2, soreness: 5 } });
-  assert.equal(rx.rpe, 6.5);
+  assert.equal(rx.rpe, 7); // 축적 2주차 RPE 8 → 1↓
   assert.ok(rx.reasons.some((r) => r.includes('컨디션 낮음')));
 });
 
@@ -177,15 +177,15 @@ test('데드리프트는 전용 저반복 체계: 세트당 3회 이하, 총 반
   }
 });
 
-test('오버헤드프레스는 탑세트를 더 무겁게 (같은 주차 스쿼트보다 1RM 대비 강도·RPE가 높거나 같음)', async () => {
-  const { prescribe, phaseAt } = await import('../js/coach.js');
+test('오버헤드프레스는 탑세트를 더 무겁게 (같은 주차 스쿼트보다 1RM 대비 강도가 높거나 같음)', async () => {
+  const { prescribe, phaseAt, pctOf } = await import('../js/coach.js');
   const state = { formLogs: [], coach: {} };
   for (const w of [0, 3, 5]) {
     const phase = phaseAt(w, {});
     const ctx = { state, settings, phase, date: '2026-12-01' };
     const o = prescribe('ohp', ctx);
     const q = prescribe('squat', ctx);
-    assert.ok(o.rpe >= q.rpe && o.reps <= q.reps, `w${w} ohp ${o.reps}@${o.rpe} sq ${q.reps}@${q.rpe}`);
+    assert.ok(pctOf(o.reps, o.rpe) >= pctOf(q.reps, q.rpe) && o.reps <= q.reps, `w${w} ohp ${o.reps}@${o.rpe} sq ${q.reps}@${q.rpe}`);
     assert.ok(o.kg / settings.ohp1rm >= q.kg / settings.squat1rm - 0.02, `w${w} ${o.kg} ${q.kg}`);
   }
 });
@@ -471,4 +471,42 @@ test('블록 전환: 반복이 줄면 무게는 반드시 올라감 (OHP 70×3 �
   // 지난 세션이 많이 힘들었으면(RPE 목표+1) 강제로 올리지 않음
   const hard = prescribe('ohp', { state: { formLogs: [{ ...log, weight: 80, rpe: 10 }], coach: {} }, settings: s, phase: phaseAt(3, {}), date: '2027-01-04' });
   assert.ok(!hard.reasons.some((x) => x.includes('반복이 줄어서')));
+});
+
+// ───── 프로그램 전체 점검: 24주 × 설정 4종 × 수행 시나리오 3종 × 4종목 ─────
+// 규칙: 디로드 외에는 지난주보다 가벼워지지 않음, 반복이 줄면 무게는 반드시 오름, 백오프 < 탑, C날 볼륨 < A날, 디로드는 가벼움, RPE ≤ 9.5
+test('프로그램 전체 점검: 주차가 넘어가도 무게가 역행하거나 반복만 줄어드는 주가 없음', async () => {
+  const { defaultState } = await import('../js/storage.js');
+  const base = defaultState().settings;
+  const iso = (w, d) => { const x = new Date('2026-12-14T12:00:00'); x.setDate(x.getDate() + w * 7 + d); return x.toISOString().slice(0, 10); };
+  const variants = {
+    user: { ...base, startDate: '2026-12-14' },
+    noAnchor: { ...base, startDate: '2026-12-14', ohpRef6: 0, ohpRef3: 0, ohp1rm: 80, retrain: 'off', squatAdjKg: 0 },
+    plate25: { ...base, startDate: '2026-12-14', minPlate: 2.5 },
+    strong: { ...base, startDate: '2026-12-14', bench1rm: 140, squat1rm: 200, deadlift1rm: 240, ohp1rm: 90, ohpRef6: 70, ohpRef3: 80 },
+  };
+  const errors = [];
+  for (const [vn, s] of Object.entries(variants)) for (const mode of ['plan', 'exact', 'strong']) for (const lift of ['squat', 'bench', 'deadlift', 'ohp']) {
+    const logs = [];
+    let prev = null;
+    const floor = Number(s[lift + 'MinKg']) || 0;
+    for (let w = 0; w < 24; w++) {
+      const ph = phaseAt(w, {});
+      const date = iso(w, lift === 'squat' || lift === 'ohp' ? 0 : 1);
+      const r = prescribe(lift, { state: { formLogs: logs, coach: {} }, settings: s, phase: ph, date });
+      const sec = lift === 'ohp' ? prescribe('ohp', { state: { formLogs: logs, coach: {} }, settings: s, phase: ph, date: iso(w, 2), secondary: true }) : null;
+      const at = `${vn}/${mode}/${lift} w${w} ${ph.key}${ph.wi + 1} ${r.reps}×${r.kg}@${r.rpe}`;
+      if (r.backoff?.sets && r.backoff.kg >= r.kg && r.kg > floor) errors.push(`${at}: 백오프 ${r.backoff.kg} ≥ 탑`);
+      if (sec?.kg != null && sec.kg > floor && sec.kg >= Math.min(r.kg, r.backoff?.sets ? r.backoff.kg : Infinity)) errors.push(`${at}: C날 ${sec.kg} ≥ A날`);
+      if (prev && !ph.deload && !prev.ph.deload) {
+        if (r.kg < prev.r.kg) errors.push(`${at}: 지난주 ${prev.r.kg}보다 가벼움`);
+        if (r.reps < prev.r.reps && r.kg <= prev.r.kg) errors.push(`${at}: 지난주 ${prev.r.reps}×${prev.r.kg}에서 반복만 줄어듦`);
+      }
+      if (ph.deload && prev && r.kg >= prev.r.kg && r.kg > floor) errors.push(`${at}: 디로드가 가볍지 않음`);
+      if (r.rpe > 9.5) errors.push(`${at}: RPE 과다`);
+      prev = { r, ph };
+      if (mode !== 'plan') logs.push({ id: lift + w, date, lift, weight: r.kg, reps: r.reps, rpe: r.rpe + (mode === 'strong' ? -0.5 : 0), score: 85, issues: [], target: { kg: r.kg, reps: r.reps, rpe: r.rpe } });
+    }
+  }
+  assert.deepEqual(errors.slice(0, 10), []);
 });
