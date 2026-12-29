@@ -28,9 +28,9 @@ export const loadFor = (e1, reps, rpe, step = 2.5) => roundLoad(e1 * pctOf(reps,
 
 // ---------- 블록 ----------
 export const BLOCK = [
-  { key: 'acc', name: '축적 (근비대·볼륨)', reps: [6, 6, 6], rpe: [7, 7.5, 8], back: [3, 4, 4], backReps: [6, 6, 6], drop: 0.1, hyp: 1.0, runMul: [1.0, 1.05, 1.1], quality: ['tempo', 'interval', 'tempo'] },
-  { key: 'int', name: '강화 (근력)', reps: [4, 3, 3], rpe: [8, 8, 8.5], back: [3, 3, 2], backReps: [4, 3, 3], drop: 0.08, hyp: 0.8, runMul: [1.0, 1.05, 1.05], quality: ['cruise', 'interval', 'cruise'] },
-  { key: 'real', name: '실현 (최대 근력)', reps: [2], rpe: [8.5], back: [2], backReps: [3], drop: 0.1, hyp: 0.6, runMul: [0.9], quality: ['strides'], single: true },
+  { key: 'acc', name: '축적 (근비대·볼륨)', reps: [6, 6, 5], rpe: [7, 8, 8], back: [3, 4, 4], backReps: [6, 6, 6], drop: 0.1, hyp: 1.0, runMul: [1.0, 1.05, 1.1], quality: ['tempo', 'interval', 'tempo'] },
+  { key: 'int', name: '강화 (근력)', reps: [4, 3, 3], rpe: [8, 8, 9], back: [3, 3, 2], backReps: [4, 3, 3], drop: 0.08, hyp: 0.8, runMul: [1.0, 1.05, 1.05], quality: ['cruise', 'interval', 'cruise'] },
+  { key: 'real', name: '실현 (최대 근력)', reps: [1], rpe: [9], back: [2], backReps: [3], drop: 0.1, hyp: 0.6, runMul: [0.9], quality: ['strides'] },
   { key: 'deload', name: '디로드 (회복)', reps: [5], rpe: [6], back: [1], backReps: [5], drop: 0.1, hyp: 0.5, runMul: [0.7], quality: ['strides'], deload: true },
 ];
 // 데드리프트 전용 반복 체계: 바닥에서 시작해 반복 사이 탄성 도움이 없고 허리·전신 피로가 커서
@@ -38,9 +38,9 @@ export const BLOCK = [
 export const LIFT_SCHEME = {
   // 세트당 최대 3회 (사용자 선호: 4×3 @140처럼 저반복·다세트). 볼륨은 세트 수로 확보
   deadlift: {
-    acc: { reps: [3, 3, 3], back: [3, 3, 4], backReps: [3, 3, 3] },
+    acc: { reps: [3, 3, 3], rpe: [7, 7.5, 8], back: [3, 3, 4], backReps: [3, 3, 3] },
     int: { reps: [2, 2, 2], rpe: [8, 8.5, 9], back: [3, 2, 2], backReps: [3, 2, 2] },
-    real: { reps: [2], back: [1], backReps: [2] },
+    real: { reps: [1], rpe: [9], back: [2], backReps: [2] },
     deload: { reps: [3], back: [1], backReps: [3] },
   },
 
@@ -48,24 +48,32 @@ export const LIFT_SCHEME = {
   // 볼륨은 백오프와 등+팔 날의 2회차(주 2회)로 확보. 백오프 감량도 작게(5%)
   // 벤치: 볼륨 없이 스트렝스만 (저반복 탑세트 + 같은 반복의 무거운 세트 몇 개, 고반복 백오프 없음)
   bench: {
-    acc: { reps: [3, 3, 3], rpe: [8, 8, 8.5], back: [2, 3, 3], backReps: [3, 3, 3], drop: 0.05 },
-    int: { reps: [2, 2, 2], rpe: [8.5, 9, 9], back: [2, 2, 2], backReps: [2, 2, 2], drop: 0.05 },
-    real: { reps: [2], rpe: [9], back: [1], backReps: [2], drop: 0.07 },
+    acc: { reps: [3, 3, 3], rpe: [7.5, 8, 8.5], back: [2, 3, 3], backReps: [3, 3, 3], drop: 0.05 },
+    int: { reps: [2, 2, 1], rpe: [8.5, 9, 8.5], back: [2, 2, 2], backReps: [2, 2, 2], drop: 0.05 },
+    real: { reps: [1], rpe: [9], back: [2], backReps: [2], drop: 0.08 },
     deload: { reps: [3], back: [1], backReps: [3], drop: 0.1 },
   },
-  // 강화 블록 1주차는 축적 마지막 주(3회 RPE 8.5)보다 확실히 무겁게: 2회 RPE 8.5 (+3~4%). 8 이면 +1.7%라 반올림으로 사라짐
   // 주 2회 파동형: A일 = 스트렝스(저반복·무겁게), C일 = 볼륨(5회·가볍게, SECONDARY_SCHEME)
   // 스트렝스 날은 볼륨 날보다 항상 무겁게 (예: 기준 6회 60·3회 70 → 3회 70 + 4회 65 / 볼륨 날 5회 60)
   ohp: {
-    acc: { reps: [3, 3, 3], rpe: [8, 8, 8.5], back: [3, 4, 4], backReps: [4, 4, 4], drop: 0.07 },
-    int: { reps: [2, 2, 2], rpe: [8.5, 9, 9], back: [3, 3, 2], backReps: [3, 3, 3], drop: 0.06 },
-    real: { reps: [2], rpe: [9], back: [2], backReps: [2], drop: 0.07 },
+    acc: { reps: [3, 3, 3], rpe: [7.5, 8, 8.5], back: [3, 4, 4], backReps: [4, 4, 4], drop: 0.07 },
+    int: { reps: [2, 2, 1], rpe: [8.5, 9, 8.5], back: [3, 3, 2], backReps: [3, 3, 3], drop: 0.06 },
+    real: { reps: [1], rpe: [9], back: [2], backReps: [2], drop: 0.08 },
     deload: { reps: [3], back: [2], backReps: [3], drop: 0.1 },
   },
 };
 const LIFT_CAP = { deadlift: { reps: 3, backReps: 3, backSets: 4 }, bench: { reps: 3, backReps: 3, backSets: 3 } };
 
 const BLOCK_WEEKS = BLOCK.flatMap((b, bi) => b.reps.map((_, wi) => ({ bi, wi })));
+// 설계 원칙 (모든 종목, 디로드 제외): 주마다 강도(% e1RM)는 계속 오름 — 축적 → 강화 → 실현(탑 싱글 RPE 9) → 디로드.
+// 반복이 줄어드는 주는 무게도 반드시 오름. 아래 schemeAt으로 지난주 계획과 비교해 반올림으로 생기는 역행을 막음
+export function schemeAt(lift, bi, wi) {
+  const b = BLOCK[bi];
+  const sch = LIFT_SCHEME[lift]?.[b.key];
+  const at = (arr) => arr[Math.min(wi, arr.length - 1)];
+  const cap = LIFT_CAP[lift];
+  return { reps: Math.min(at(sch?.reps || b.reps), cap?.reps ?? 99), rpe: at(sch?.rpe || b.rpe), key: b.key };
+}
 
 /** 주차(0부터)의 블록 단계. coachState.deloadWeeks에 있는 주는 강제 디로드, 디로드 다음 주부터 새 블록 */
 export function phaseAt(weekIdx, coachState = {}) {
@@ -446,6 +454,28 @@ export function prescribe(lift, ctx) {
   if (cap) { reps = Math.min(reps, cap.reps); backReps = Math.min(backReps, cap.backReps); backSets = Math.min(backSets, cap.backSets); }
   rpe = Math.max(5.5, Math.round(rpe * 2) / 2);
   let kg = loadAt(reps, rpe);
+  // 지난주 계획 대비 역행 방지: 블록 첫 주부터 계획 무게를 이어 계산해서, 반복이 줄어든 주는 반드시 한 단위 이상 무겁게,
+  // 어떤 주도 지난주보다 가볍지 않게 (컨디션·지난 세션 난이도·자세 문제로 강도를 일부러 낮춘 날은 제외)
+  {
+    const cur = schemeAt(lift, BLOCK.findIndex((b) => b.key === phase.key), phase.wi);
+    const pos = phase.weekInBlock;
+    if (pos > 0 && !phase.forced && !ctx.secondary && !phase.deload && !painSwap && rpe >= cur.rpe && reps === cur.reps) {
+      let prev = null;
+      let planned = 0;
+      for (let k = 0; k <= pos; k++) {
+        const { bi, wi } = BLOCK_WEEKS[k];
+        const sc = schemeAt(lift, bi, wi);
+        planned = Math.max(loadAt(sc.reps, sc.rpe), prev ? planned + (sc.reps < prev.reps ? step : 0) : 0);
+        prev = sc;
+      }
+      if (kg < planned) {
+        const p = BLOCK_WEEKS[pos - 1];
+        const ps = schemeAt(lift, p.bi, p.wi);
+        reasons.push(ps.reps > reps ? `지난주 ${ps.reps}회보다 반복이 줄어서 무게를 ${kg}kg → ${planned}kg로 (같은 무게로 덜 하면 강도가 내려감)` : `블록 진행상 지난주보다 가벼워지지 않게 ${kg}kg → ${planned}kg`);
+        kg = planned;
+      }
+    }
+  }
   if (painSwap) { name = painSwap; kg = rnd(kg * 0.8); rpe = Math.min(rpe, 7); }
   // 자세 유지 한계 강도: 자세가 무너진 세션(후반 무너짐·허리 말림 등)이 2회 이상이면 그 강도 아래로 탑세트 제한
   if (!ctx.secondary && !phase.deload && !painSwap) {
@@ -575,7 +605,7 @@ export function prescribe(lift, ctx) {
     return { lift, secondary: true, name: v.name, sets: v.sets, reps: v.reps, kg: v.kg, rpe: 7, e1rm, e1Source: source, reasons: [v.why], cues, accessories };
   }
 
-  const single = phase.single && !painSwap ? { kg: Math.max(minKg, rnd(loadAt(1, 8.5) + adj)), rpe: 8.5 } : null;
+  const single = phase.single && !painSwap && reps > 1 ? { kg: Math.max(minKg, rnd(loadAt(1, 8.5) + adj)), rpe: 8.5 } : null;
   return {
     lift, name, reps, rpe, kg, e1rm, e1Source: source,
     single,
