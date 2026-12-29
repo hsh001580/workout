@@ -39,7 +39,7 @@ export const LIFT_SCHEME = {
   // 세트당 최대 3회 (사용자 선호: 4×3 @140처럼 저반복·다세트). 볼륨은 세트 수로 확보
   deadlift: {
     acc: { reps: [3, 3, 3], back: [3, 3, 4], backReps: [3, 3, 3] },
-    int: { reps: [3, 2, 2], back: [3, 2, 2], backReps: [3, 2, 2] },
+    int: { reps: [2, 2, 2], rpe: [8, 8.5, 9], back: [3, 2, 2], backReps: [3, 2, 2] },
     real: { reps: [2], back: [1], backReps: [2] },
     deload: { reps: [3], back: [1], backReps: [3] },
   },
@@ -49,15 +49,16 @@ export const LIFT_SCHEME = {
   // 벤치: 볼륨 없이 스트렝스만 (저반복 탑세트 + 같은 반복의 무거운 세트 몇 개, 고반복 백오프 없음)
   bench: {
     acc: { reps: [3, 3, 3], rpe: [8, 8, 8.5], back: [2, 3, 3], backReps: [3, 3, 3], drop: 0.05 },
-    int: { reps: [2, 2, 2], rpe: [8, 8.5, 9], back: [2, 2, 2], backReps: [2, 2, 2], drop: 0.05 },
+    int: { reps: [2, 2, 2], rpe: [8.5, 9, 9], back: [2, 2, 2], backReps: [2, 2, 2], drop: 0.05 },
     real: { reps: [2], rpe: [9], back: [1], backReps: [2], drop: 0.07 },
     deload: { reps: [3], back: [1], backReps: [3], drop: 0.1 },
   },
+  // 강화 블록 1주차는 축적 마지막 주(3회 RPE 8.5)보다 확실히 무겁게: 2회 RPE 8.5 (+3~4%). 8 이면 +1.7%라 반올림으로 사라짐
   // 주 2회 파동형: A일 = 스트렝스(저반복·무겁게), C일 = 볼륨(5회·가볍게, SECONDARY_SCHEME)
   // 스트렝스 날은 볼륨 날보다 항상 무겁게 (예: 기준 6회 60·3회 70 → 3회 70 + 4회 65 / 볼륨 날 5회 60)
   ohp: {
     acc: { reps: [3, 3, 3], rpe: [8, 8, 8.5], back: [3, 4, 4], backReps: [4, 4, 4], drop: 0.07 },
-    int: { reps: [2, 2, 2], rpe: [8, 8.5, 9], back: [3, 3, 2], backReps: [3, 3, 3], drop: 0.06 },
+    int: { reps: [2, 2, 2], rpe: [8.5, 9, 9], back: [3, 3, 2], backReps: [3, 3, 3], drop: 0.06 },
     real: { reps: [2], rpe: [9], back: [2], backReps: [2], drop: 0.07 },
     deload: { reps: [3], back: [2], backReps: [3], drop: 0.1 },
   },
@@ -510,6 +511,19 @@ export function prescribe(lift, ctx) {
     kg = rnd(kg + adj);
     backKg = Math.min(rnd(backKg + adj), kg - step);
     reasons.push(`설정 보정 ${adj > 0 ? '+' : ''}${adj}kg 적용`);
+  }
+  // 반복이 줄었는데 무게가 그대로·더 가벼우면 (블록 전환·반올림) 한 단위 올림: 지난 세션이 무난했을 때만
+  if (!ctx.secondary && !phase.deload && !painSwap && prev && !prev.pain && daysBetween(prev.date, date) <= 14) {
+    const pw = Number(prev.weight);
+    const pr = Number(prev.reps);
+    const pa = Number(prev.rpe) || null;
+    const pt = prev.target?.rpe || 8;
+    if (pw > 0 && pr > reps && kg <= pw && (!pa || pa <= pt + 0.5)) {
+      const before = kg;
+      kg = rnd(pw) + step;
+      backKg = Math.min(backKg, kg - step);
+      reasons.push(`지난 세션 ${pw}kg × ${pr}회보다 반복이 줄어서 무게를 ${before}kg → ${kg}kg로 (같은 무게로 덜 하면 강도가 오히려 내려감)`);
+    }
   }
   if (minKg > 0 && !painSwap) {
     if (kg < minKg) {
