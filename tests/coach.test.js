@@ -15,7 +15,9 @@ function assertRunsAvoidLegs(w) {
     if (!hard.length) return;
     // 하체 날은 템포·인터벌 저녁(웨이트 6시간 뒤)만 허용, 롱 런은 금지
     assert.ok(!leg(d) || hard.every((x) => x.evening), `${d.name} 하체 날에 ${hard[0].title}`);
-    assert.ok(!leg(w.days[i + 1]) || hard.every((x) => x.title !== '롱 런'), `${d.name} 하체 전날 롱 런`);
+    // 롱 런은 하체 전날 금지, 단 웨이트 없는 휴식일은 허용
+    const restDay = !d.items.some((x) => x.type === 'lift' || x.type === 'hyp');
+    assert.ok(restDay || !leg(w.days[i + 1]) || hard.every((x) => x.title !== '롱 런'), `${d.name} 하체 전날 롱 런`);
     if (hard.some((x) => x.title !== '롱 런')) assert.ok(!leg(w.days[i + 1]), `${d.name} 하체 전날 ${hard[0].title}`);
   });
 }
@@ -113,7 +115,7 @@ test('주간 프로그램(코칭): A일 스쿼트+OHP RPE 처방, C일 오버헤
   assert.equal(a.rotation.key, 'A');
   assert.ok(a.items.some((i) => i.lift === 'squat' && /RPE 7/.test(i.detail)));
   assert.ok(a.items.some((i) => i.lift === 'ohp'));
-  const c = w.days[2];
+  const c = w.days[1];
   assert.equal(c.rotation.key, 'C');
   const ohp2 = c.items.find((i) => i.lift === 'ohp' && i.variation);
   assert.ok(ohp2 && /볼륨 날/.test(ohp2.title), JSON.stringify(c.items.map((i) => i.title)));
@@ -135,9 +137,9 @@ test('가민 지표 → 자동 컨디션 (수면 점수·레디니스)', () => {
 });
 
 test('가민 자동 컨디션이 처방에 반영됨', () => {
-  const s = st({ garmin: { data: { daily: { '2026-11-24': { sleepScore: 40, readiness: 15 } } } } });
+  const s = st({ garmin: { data: { daily: { '2026-11-25': { sleepScore: 40, readiness: 15 } } } } });
   const w = buildWeek(settings, 0, null, { state: s, runAcwr: null, hardRunOn: () => false });
-  const bench = w.days[1].items.find((i) => i.lift === 'bench' && !i.variation);
+  const bench = w.days[2].items.find((i) => i.lift === 'bench' && !i.variation);
   assert.ok(bench.reasons.some((r) => r.includes('컨디션')), JSON.stringify(bench.reasons));
 });
 
@@ -369,57 +371,57 @@ const S14 = { ...settings, startDate: '2026-12-14' }; // 월
 const flog = (date, lift, variation = false) => ({ id: date + lift, date, lift, variation, weight: 100, reps: 5, rpe: 8, score: 80, issues: [] });
 const keysOf = (state, today, from = '2026-12-21', to = '2026-12-27') => Object.values(scheduleRange(S14, state, from, to, today)).map((r) => r.key).join('');
 
-test('일정: 기록이 없으면 달력 순서 (A B C 휴식)', () => {
-  assert.equal(keysOf(st(), '2026-12-21'), 'DABCDAB');
+test('일정: 기록이 없으면 달력 순서 (B 휴식 A C)', () => {
+  assert.equal(keysOf(st(), '2026-12-21'), 'DACBDAC');
 });
 
 test('일정: 운동 차례에 기록이 없으면 그 세션이 다음 날로 넘어옴 (어제 못 한 것 = 오늘)', () => {
-  const state = st({ formLogs: [flog('2026-12-21', 'squat'), flog('2026-12-22', 'bench')] });
-  // 월 A ✓, 화 B ✓, 수 C 기록 없음 → 목(오늘) C, 금 휴식
-  assert.equal(keysOf(state, '2026-12-24'), 'ABSCDAB');
+  const state = st({ formLogs: [flog('2026-12-21', 'squat'), flog('2026-12-22', 'ohp')] });
+  // 월 A ✓, 화 C ✓, 수 B 기록 없음 → 목(오늘) B, 금 휴식
+  assert.equal(keysOf(state, '2026-12-24'), 'ACSBDAC');
   const sch = scheduleRange(S14, state, '2026-12-23', '2026-12-23', '2026-12-24');
-  assert.equal(sch['2026-12-23'].due, 'C');
+  assert.equal(sch['2026-12-23'].due, 'B');
 });
 
 test('일정: 사용자 사례 — 그제 운동을 오늘 날짜로 기록 → 그제로 옮기면 어제 세션이 오늘로', () => {
-  const wrong = st({ formLogs: [flog('2026-12-21', 'squat'), flog('2026-12-24', 'bench')] });
-  assert.equal(keysOf(wrong, '2026-12-24'), 'ASSBCDA'); // 오늘 기록이 B로 잡힘
-  const fixed = st({ formLogs: [flog('2026-12-21', 'squat'), flog('2026-12-22', 'bench')] });
-  assert.equal(keysOf(fixed, '2026-12-24').slice(3), 'CDAB'); // 오늘 C (어제 못 한 것)
+  const wrong = st({ formLogs: [flog('2026-12-21', 'squat'), flog('2026-12-24', 'ohp')] });
+  assert.equal(keysOf(wrong, '2026-12-24'), 'ASSCBDA'); // 오늘 기록이 C로 잡힘
+  const fixed = st({ formLogs: [flog('2026-12-21', 'squat'), flog('2026-12-22', 'ohp')] });
+  assert.equal(keysOf(fixed, '2026-12-24').slice(3), 'BDAC'); // 오늘 B (어제 못 한 것)
 });
 
 test('일정: 휴식 차례에 기록 없음 = 쉰 것, 휴식일에 운동하면 그 휴식은 건너뜀', () => {
-  const rested = st({ formLogs: [flog('2026-12-19', 'squat'), flog('2026-12-20', 'bench'), flog('2026-12-21', 'ohp', true)] });
-  assert.equal(keysOf(rested, '2026-12-23'), 'CDAB' + 'CDA');
-  const noRest = st({ formLogs: [flog('2026-12-21', 'ohp', true), flog('2026-12-22', 'squat')] });
-  assert.equal(keysOf(noRest, '2026-12-23'), 'CABCDAB');
+  const rested = st({ formLogs: [flog('2026-12-19', 'squat'), flog('2026-12-20', 'ohp', true), flog('2026-12-21', 'bench')] });
+  assert.equal(keysOf(rested, '2026-12-23'), 'BDACBDA');
+  const noRest = st({ formLogs: [flog('2026-12-21', 'bench'), flog('2026-12-22', 'squat')] });
+  assert.equal(keysOf(noRest, '2026-12-23'), 'BACBDAC');
 });
 
 test('일정: 완료 체크·"그날 했음"(history)이 자세 기록보다 우선, "안 했음"(-)은 기록 없음과 같음', () => {
-  const state = st({ formLogs: [flog('2026-12-21', 'squat'), flog('2026-12-22', 'bench')], coach: { history: { '2026-12-23': 'C' } } });
-  assert.equal(keysOf(state, '2026-12-24'), 'ABCDABC');
+  const state = st({ formLogs: [flog('2026-12-21', 'squat'), flog('2026-12-22', 'ohp')], coach: { history: { '2026-12-23': 'B' } } });
+  assert.equal(keysOf(state, '2026-12-24'), 'ACBDACB');
   const done = st({ formLogs: [flog('2026-12-21', 'squat')], done: { '2026-12-22-lift-deadlift': true } });
-  assert.equal(keysOf(done, '2026-12-23').slice(0, 3), 'ABC');
+  assert.equal(keysOf(done, '2026-12-23').slice(0, 3), 'ABD');
   const no = st({ formLogs: [flog('2026-12-21', 'squat')], coach: { history: { '2026-12-22': '-' } } });
-  assert.equal(keysOf(no, '2026-12-23').slice(0, 3), 'ASB');
+  assert.equal(keysOf(no, '2026-12-23').slice(0, 3), 'ASC');
 });
 
 test('일정: 오늘 다른 세션 → 다음 날부터 그 세션의 다음 순서, 쉬기 → 세션 하루 밀림', () => {
-  const base = { formLogs: [flog('2026-12-21', 'squat'), flog('2026-12-22', 'bench')] };
-  // 오늘(수) C 차례인데 A를 함 → 목 B, 금 C, 토 휴식
-  assert.equal(keysOf(st({ ...base, coach: { plan: { '2026-12-23': 'A' } } }), '2026-12-23'), 'ABABCDA');
-  // 오늘 쉬기 → C가 내일로
-  assert.equal(keysOf(st({ ...base, coach: { plan: { '2026-12-23': 'R' } } }), '2026-12-23'), 'ABRCDAB');
+  const base = { formLogs: [flog('2026-12-21', 'squat'), flog('2026-12-22', 'ohp')] };
+  // 오늘(수) B 차례인데 A를 함 → 목 C, 금 B, 토 휴식
+  assert.equal(keysOf(st({ ...base, coach: { plan: { '2026-12-23': 'A' } } }), '2026-12-23'), 'ACACBDA');
+  // 오늘 쉬기 → B가 내일로
+  assert.equal(keysOf(st({ ...base, coach: { plan: { '2026-12-23': 'R' } } }), '2026-12-23'), 'ACRBDAC');
   // 지난 날의 plan은 무시 (기록이 기준)
-  assert.equal(keysOf(st({ ...base, coach: { plan: { '2026-12-23': 'A' } } }), '2026-12-24'), 'ABSCDAB');
+  assert.equal(keysOf(st({ ...base, coach: { plan: { '2026-12-23': 'A' } } }), '2026-12-24'), 'ACSBDAC');
 });
 
 test('일정: 주간 드래그 맞바꾸기는 두 날만 바뀌고 이후 순서 유지, 다시 바꾸면 덮어쓰기 제거, 러닝 재배치', () => {
   const state = st({ formLogs: [flog('2026-12-21', 'squat')] });
-  assert.equal(keysOf(state, '2026-12-22'), 'ABCDABC');
-  const plan = swapSessions(S14, state, '2026-12-23', '2026-12-25', '2026-12-22'); // 수 C ↔ 금 A
+  assert.equal(keysOf(state, '2026-12-22'), 'ACBDACB');
+  const plan = swapSessions(S14, state, '2026-12-23', '2026-12-25', '2026-12-22'); // 수 B ↔ 금 A
   const s2 = st({ ...state, coach: { plan } });
-  assert.equal(keysOf(s2, '2026-12-22'), 'ABADCBC');
+  assert.equal(keysOf(s2, '2026-12-22'), 'ACADBCB');
   const w = buildWeek(S14, 1, { baseKm: 20, count: 8, longest: 10 }, { state: s2, today: '2026-12-22', runAcwr: null, hardRunOn: () => false });
   assert.ok(w.days[2].items.some((i) => i.lift === 'squat'));
   assert.ok(w.days[2].rotation.moved);
@@ -427,13 +429,13 @@ test('일정: 주간 드래그 맞바꾸기는 두 날만 바뀌고 이후 순�
   assert.deepEqual(swapSessions(S14, s2, '2026-12-23', '2026-12-25', '2026-12-22'), {});
   // 휴식일과 맞바꾸기
   const p3 = swapSessions(S14, state, '2026-12-24', '2026-12-25', '2026-12-22'); // 목 D ↔ 금 A
-  assert.equal(keysOf(st({ ...state, coach: { plan: p3 } }), '2026-12-22'), 'ABCADBC');
+  assert.equal(keysOf(st({ ...state, coach: { plan: p3 } }), '2026-12-22'), 'ACBADCB');
 });
 
 test('일정: 못 한 날은 웨이트 없이 러닝만, 러닝은 실제 하체 일정 기준으로 하체 날·전날 고강도 없음', () => {
   for (let k = 0; k < 6; k++) {
-    const logs = [flog('2026-12-14', 'squat'), flog('2026-12-15', 'bench')];
-    if (k % 2) logs.push(flog('2026-12-16', 'ohp', true));
+    const logs = [flog('2026-12-14', 'squat'), flog('2026-12-15', 'ohp', true)];
+    if (k % 2) logs.push(flog('2026-12-16', 'bench'));
     const today = `2026-12-${17 + k}`;
     const w = buildWeek(S14, 1, { baseKm: 25, count: 8, longest: 10 }, { state: st({ formLogs: logs }), today, runAcwr: null, hardRunOn: () => false });
     w.days.filter((d) => d.rotation.key === 'S').forEach((d) => assert.ok(!d.items.some((i) => i.type === 'lift')));
@@ -444,19 +446,19 @@ test('일정: 못 한 날은 웨이트 없이 러닝만, 러닝은 실제 하체
 
 test('일정: OHP만 기록한 날은 변형 체크 없어도 C, 스쿼트도 있으면 A', () => {
   const c = st({ formLogs: [flog('2026-12-21', 'squat'), flog('2026-12-22', 'bench'), flog('2026-12-23', 'ohp')] });
-  assert.equal(keysOf(c, '2026-12-23'), 'ABCDABC');
+  assert.equal(keysOf(c, '2026-12-23'), 'ABCBDAC');
   const a = st({ formLogs: [flog('2026-12-21', 'ohp'), flog('2026-12-21', 'squat')] });
-  assert.equal(keysOf(a, '2026-12-21').slice(0, 2), 'AB');
+  assert.equal(keysOf(a, '2026-12-21').slice(0, 2), 'AC');
 });
 
 test('일정: 같은 세션을 이틀 연속 하면 그 다음 순서부터 다시 (다음 주기 세션을 당겨오지 않음)', () => {
   const s = st({ formLogs: [flog('2026-12-21', 'squat'), flog('2026-12-22', 'bench'), flog('2026-12-23', 'bench')] });
-  assert.equal(keysOf(s, '2026-12-23'), 'ABBCDAB');
+  assert.equal(keysOf(s, '2026-12-23'), 'ABBDACB');
 });
 
-test('일정: 사용자 사례 — 어제 A, 오늘 C, 내일 B, 모레 휴식으로 지정 → 그 뒤 A B C 휴식', () => {
+test('일정: 사용자 사례 — 어제 A, 오늘 C, 내일 B, 모레 휴식 → 그 뒤 A C B 휴식 (B 휴식 A C 반복)', () => {
   const s = st({ formLogs: [flog('2026-12-27', 'squat'), flog('2026-12-28', 'ohp')], coach: { plan: { '2026-12-29': 'B', '2026-12-30': 'D' } } });
-  assert.equal(Object.values(scheduleRange(S14, s, '2026-12-27', '2027-01-04', '2026-12-28')).map((r) => r.key).join(''), 'ACBDABCDA');
+  assert.equal(Object.values(scheduleRange(S14, s, '2026-12-27', '2027-01-04', '2026-12-28')).map((r) => r.key).join(''), 'ACBDACBDA');
 });
 
 test('블록 전환: 반복이 줄면 무게는 반드시 올라감 (OHP 70×3 → 다음 주 2회는 70 초과)', async () => {

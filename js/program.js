@@ -84,22 +84,24 @@ export function weekIndex(startDate, date = new Date()) {
 }
 
 // ───────── 웨이트 일정 ─────────
-// 원칙: 지난 날은 '실제로 한 것'(기록), 오늘·앞으로는 마지막으로 한 세션 다음 순서 (A → B → C → 휴식 → A …)
+// 원칙: 지난 날은 '실제로 한 것'(기록), 오늘·앞으로는 마지막으로 한 세션 다음 순서 (B → 휴식 → A → C → B …: 데드·스쿼트 사이에 항상 하루 간격)
 //  · 지난 날에 기록이 없으면: 휴식 차례였으면 쉰 것, 운동 차례였으면 '못 함' → 그 세션이 다음 날로 넘어옴
 //  · 오늘·앞으로 날을 바꾸고 싶으면 plan[날짜] = 'A'|'B'|'C'|'D'(그 세션으로, 다음 날부터 그 다음 순서) 또는 'R'(쉬기, 세션은 하루 밀림)
 //  · 기록 = coach.history[날짜](완료 체크·'했음'·직접 고침) > 그날 자세 기록 (스쿼트→A, 벤치·데드→B, OHP만→C)
 export const MISSED = { key: 'S', title: '못 함 → 다음 날로', lifts: [], hyp: [], skipped: true };
 export const EXTRA_REST = { key: 'R', title: '쉬는 날 (일정 밀림)', lifts: [], hyp: [], skipped: true };
 export const BY_KEY = Object.fromEntries(ROTATION.map((r) => [r.key, r]));
-const SUCC = { A: 'B', B: 'C', C: 'D', D: 'A' };
+// 반복 순서: B(벤치·데드) → 휴식 → A(OHP·스쿼트) → C(등·팔·OHP) → B …
+export const ORDER = ['B', 'D', 'A', 'C'];
+const SUCC = Object.fromEntries(ORDER.map((k, i) => [k, ORDER[(i + 1) % 4]]));
 const addDaysIso = (iso, k) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + k); return isoOf(d); };
 
 // 예전 달력식 로테이션 (기록이 전혀 없을 때만 씀). rotationStart = {date, key}: 그날부터 key로 다시 시작
 export function calendarKey(settings, iso, coachState = {}) {
   const rs = coachState.rotationStart;
   const [from, k0] = rs?.date && iso >= rs.date && BY_KEY[rs.key] ? [rs.date, rs.key] : [settings.startDate, 'A'];
-  const n = daysBetween(from, new Date(iso + 'T12:00:00')) + 'ABCD'.indexOf(k0);
-  return 'ABCD'[((n % 4) + 4) % 4];
+  const n = daysBetween(from, new Date(iso + 'T12:00:00')) + ORDER.indexOf(k0);
+  return ORDER[((n % 4) + 4) % 4];
 }
 
 /** 날짜별 실제로 한 웨이트 세션 (A/B/C), '-' = 안 했음 확인 */
@@ -138,7 +140,7 @@ export function scheduleRange(settings, state = {}, fromIso, toIso, todayIso = i
   let q = [];
   const fill = () => { while (q.length < 8) q.push(SUCC[q[q.length - 1]]); };
   const startAt = (k) => { q = [k]; fill(); };
-  // 한 세션(기록이든 직접 고른 것이든) 다음 날은 항상 그 세션의 다음 순서 (A→B→C→휴식→A)
+  // 한 세션(기록이든 직접 고른 것이든) 다음 날은 항상 그 세션의 다음 순서 (B→휴식→A→C→B)
   const take = (k) => startAt(SUCC[k]);
   if (first) startAt(SUCC[rec[first]]); else startAt(calendarKey(settings, walkFrom, cs));
   for (let d = walkFrom; d <= toIso; d = addDaysIso(d, 1)) {
@@ -217,7 +219,8 @@ const PREF = {
   // 품질 런(템포·인터벌): 하체 전날 금지. 상체·휴식 날 우선, 없으면 하체 날 저녁(웨이트 6시간 뒤)
   quality: (r, wk, prev, next) => (LEG(next) ? 0 : { C: 3, D: 3 }[r] ? 3 - (LEG(prev) ? 0.5 : 0) : LEG(r) ? 2 : 0),
   // 롱 런: 하체 날·하체 전날은 금지 (0점 = 배치 안 함)
-  long: (r, wk, prev, next) => (LEG(next) || !({ C: 1, D: 1 }[r]) ? 0 : 3 + (wk ? 1.5 : 0) - (LEG(prev) ? 0.5 : 0)),
+  // 롱 런: 하체 날 금지. 휴식일은 다음 날이 하체여도 허용 (B → 휴식 → A → C 순서에선 휴식일이 늘 스쿼트 전날), C날은 다음 날이 하체가 아닐 때만
+  long: (r, wk, prev, next) => (r === 'D' ? 3 - (LEG(next) ? 0.5 : 0) : r === 'C' && !LEG(next) ? 3 : 0) + (r === 'D' || (r === 'C' && !LEG(next)) ? (wk ? 1.5 : 0) - (LEG(prev) ? 0.5 : 0) : 0),
   easy: (r, wk, prev, next) => ({ D: 4, C: 3, A: 2, B: 1 }[r] || 0) - (LEG(next) ? 0.5 : 0),
 };
 const runKeyOf = (rot) => (rot.skipped ? 'D' : rot.key);
