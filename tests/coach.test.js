@@ -458,3 +458,17 @@ test('일정: 사용자 사례 — 어제 A, 오늘 C, 내일 B, 모레 휴식�
   const s = st({ formLogs: [flog('2026-12-27', 'squat'), flog('2026-12-28', 'ohp')], coach: { plan: { '2026-12-29': 'B', '2026-12-30': 'D' } } });
   assert.equal(Object.values(scheduleRange(S14, s, '2026-12-27', '2027-01-04', '2026-12-28')).map((r) => r.key).join(''), 'ACBDABCDA');
 });
+
+test('블록 전환: 반복이 줄면 무게는 반드시 올라감 (OHP 70×3 → 다음 주 2회는 70 초과)', async () => {
+  const { prescribe, phaseAt } = await import('../js/coach.js');
+  const s = { ...settings, ohp1rm: 80, ohpRef6: 60, ohpRef3: 70, ohpMinKg: 60, minPlate: 1.25 };
+  const log = { id: 'o', date: '2026-12-31', lift: 'ohp', weight: 70, reps: 3, rpe: 8.5, score: 85, issues: [], target: { kg: 70, reps: 3, rpe: 8.5 } };
+  for (const growthLogs of [[log], [{ ...log, date: '2026-12-24', weight: 67.5, reps: 3, rpe: 9 }, log]]) {
+    const r = prescribe('ohp', { state: { formLogs: growthLogs, coach: {} }, settings: s, phase: phaseAt(3, {}), date: '2027-01-04' });
+    assert.equal(r.reps, 2);
+    assert.ok(r.kg > 70, `${r.kg}`);
+  }
+  // 지난 세션이 많이 힘들었으면(RPE 목표+1) 강제로 올리지 않음
+  const hard = prescribe('ohp', { state: { formLogs: [{ ...log, weight: 80, rpe: 10 }], coach: {} }, settings: s, phase: phaseAt(3, {}), date: '2027-01-04' });
+  assert.ok(!hard.reasons.some((x) => x.includes('반복이 줄어서')));
+});
