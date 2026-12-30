@@ -124,7 +124,7 @@ test('컨디션·통증은 그날 처방만 바꿈', () => {
   const base = planDay(s, 0, o).items[0];
   s.checkins = { '2027-01-04': { sleep: 1, energy: 1, soreness: 5, pain: '' } };
   const low = planDay(s, 0, o).items[0];
-  assert.ok(low.kg < base.kg && low.sets === base.sets - 1);
+  assert.ok(low.kg < base.kg && low.back.sets === base.back.sets - 1);
   s.checkins = { '2027-01-04': { sleep: 4, energy: 4, soreness: 2, pain: '무릎' } };
   const pain = planDay(s, 0, o).items[0];
   assert.match(pain.title, /박스 스쿼트/);
@@ -163,6 +163,30 @@ test('시작 무게: 시작 직전에 하던 무게에서 이어짐 (벤치 105�
   assert.equal(first(1).kg, 105);
   s.coach = { prog: { start: '2026-12-30', rests: { 0: 1 }, base: { bench: 110 }, baseAt: { bench: '2026-12-30' } } }; // 직접 낮추면 따름
   assert.ok(first(1).kg < 100);
+});
+
+test('탑세트 + 백오프: OHP 70×3 뒤 62.5kg 백오프, 백오프는 늘 탑세트보다 가볍고 최소 중량 이상', () => {
+  const s = mk({ formLogs: [{ date: '2026-12-24', lift: 'ohp', weight: 70, reps: 3, rpe: 8 }] });
+  const h = planDay(s, 2, o).items[0];
+  assert.deepEqual([h.kg, h.reps, h.sets, h.back], [70, 3, 1, { kg: 62.5, reps: 4, sets: 3 }]);
+  assert.equal(planDay(s, 1, o).items[0].back, undefined); // 벤치는 같은 무게로 세트
+  for (let w = 0; w < 11; w++) for (const k of [0, 2, 3]) {
+    const i = planDay(s, w * 7 + k, o).items.find((x) => x.kind === 'heavy');
+    if (i.back) assert.ok(i.back.kg < i.kg && i.back.sets >= 1 && (i.lift !== 'ohp' || i.back.kg >= 60) && (i.lift !== 'deadlift' || i.back.reps <= 3));
+  }
+});
+
+test('다음 12주 기준 1RM: 감량기의 가벼운 세트는 무시, 직접 잰 1RM은 우선', () => {
+  const s = mk({ formLogs: [{ date: '2026-12-28', lift: 'ohp', weight: 70, reps: 3, rpe: 8 }] });
+  const p = progOf(s);
+  for (let n = 0; n < DAYS; n++) {
+    const d = planDay(s, n, o);
+    for (const i of d.items.filter((x) => x.lift === 'ohp')) s.formLogs.push({ date: d.date, lift: 'ohp', weight: i.kg, reps: i.reps, rpe: i.rpe });
+  }
+  s.coach.prog = { start: addDays(dateOf(p, 83), 5), rests: {} };
+  assert.ok(progOf(s).base.ohp > p.base.ohp, `${progOf(s).base.ohp}`);
+  s.formLogs.push({ date: addDays(dateOf(p, 83), 3), lift: 'ohp', weight: 87.5, reps: 1, rpe: 10 });
+  assert.equal(progOf(s).base.ohp, 87.5);
 });
 
 test('RPE 계산', () => {

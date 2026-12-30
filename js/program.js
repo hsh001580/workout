@@ -75,8 +75,9 @@ export function progOf(state) {
   for (const l of LIFT_KEYS) {
     // 시작일 전까지의 기록으로 추정한 1RM. 주당 상승 상한은 쓰지 않음(실제로 든 무게보다 낮게 시작하게 됨).
     // 최근 3주 기록이 없고 전체도 3세션보다 적으면 설정의 처방 보정(±kg)을 더함
-    const e = liftE1rm(l, state.formLogs || [], state.settings, start);
     const last = lastTop(l, state.formLogs || [], start);
+    const single = lastSingle(l, state.formLogs || [], start);
+    const e = single ? { e1rm: single } : liftE1rm(l, hardLogs(l, state.formLogs || []), state.settings, start);
     const adj = !last && recentCount(l, state.formLogs || [], start) < 3 ? Number(state.settings[l + 'AdjKg']) || 0 : 0;
     const est = roundTo((e.uncapped ?? e.e1rm) + adj, 2.5);
     const own = Number(p.base?.[l]) > 0 ? Number(p.base[l]) : 0;
@@ -94,6 +95,18 @@ export const gainAt = (w) => 0.006 * (Math.min(10, Math.max(1, w)) - 1);
 const weekOn = (p, iso) => { const x = iso <= p.start ? { n: 0 } : slotAt(p, iso); return x ? Math.floor(x.n / 7) + 1 : 12; };
 /** w주차에 기대하는 1RM */
 export const expected = (p, lift, w) => p.sb[lift] * (1 + gainAt(w));
+// 일부러 가볍게 한 세트(RPE 7 미만)는 1RM 추정에서 제외 — 감량기 기록 때문에 다음 12주 무게가 내려가지 않게
+const effRpe = (f) => Number(f.rpe) || Number(f.target?.rpe) || 0;
+function hardLogs(lift, logs) {
+  const hard = logs.filter((f) => f.lift === lift && !(effRpe(f) > 0 && effRpe(f) < 7));
+  return hard.length ? hard : logs;
+}
+// 시작 전 3주 안에 직접 잰 1RM(1회, RPE 9 이상)이 있으면 그 값
+function lastSingle(lift, logs, start) {
+  const from = addDays(start, -21);
+  const v = logs.filter((f) => f.lift === lift && f.date < start && f.date >= from && !f.pain && Number(f.reps) === 1 && Number(f.rpe) >= 9).map(logE1rm).filter(Boolean);
+  return v.length ? Math.max(...v) : null;
+}
 /** 시작 전 3주 안의 마지막 세션에서 가장 무거웠던 세트 (통증·변형·RPE 9 초과 제외) */
 function lastTop(lift, logs, start) {
   const from = addDays(start, -21);
@@ -164,6 +177,9 @@ const MAIN = {
   benchVol: [[3, 5, 0.75], [3, 5, 0.765], [3, 5, 0.78], [2, 5, 0.68], [3, 4, 0.8], [3, 4, 0.82], [3, 4, 0.835], [2, 4, 0.7], [3, 3, 0.85], [2, 3, 0.865]],
   ohpVol: [[3, 6, 0.75], [3, 6, 0.765], [3, 6, 0.78], [2, 4, 0.75], [3, 5, 0.8], [3, 5, 0.82], [3, 5, 0.835], [2, 4, 0.75], [3, 4, 0.86], [2, 4, 0.875], [2, 3, 0.77]],
 };
+// 스쿼트·데드·OHP 본세트는 탑세트 1개 + 백오프 (벤치는 같은 무게로 세트를 채움). [탑세트 대비 무게, 반복 가감]
+// 표의 세트 수 = 백오프 세트 수 (회복·감량 주는 하나 적게). 예: OHP 70×3 → 62.5×4×3세트
+const BACK = { squat: [0.9, 0], deadlift: [0.92, 0], ohp: [0.9, 1] };
 // 본세트 전 무거운 싱글 (주차: 비율)
 const TOP1 = { 5: 0.92, 6: 0.94, 7: 0.96, 9: 0.98, 10: 1 };
 const SINGLE = {
@@ -305,6 +321,12 @@ export function planDay(state, n, { stats = null, today = isoOf(new Date()) } = 
     const swap = painSwapOf(l, state.formLogs || [], checkin, date);
     if (swap) { name = swap.name; kg = Math.max(20, roundTo(kg * 0.8, step)); single = null; notes.push(`${swap.why} → 대체 운동, 무게 20%↓`); }
     const it = { type: 'lift', lift: l, kind, title: name, sets, reps, kg, rpe: rpeOf(reps, kg / now), pct: kg / base, single: single ? { kg: single, rpe: rpeOf(1, single / now) } : null, notes, cues: [] };
+    if (kind === 'heavy' && !spec && BACK[l]) {
+      const [drop, plus] = BACK[l];
+      const n1 = isLight(w) ? sets - 1 : sets;
+      it.sets = 1;
+      if (n1 > 0) it.back = { sets: n1, reps: reps + plus, kg: Math.min(kg, Math.max(20, min, roundTo(kg * drop, step))) };
+    }
     if (key === 'pauseSquat' || key === 'benchVol' || swap) it.variation = true;
     if (kind === 'heavy') {
       const t = techniqueOf(l, state.formLogs || [], date);

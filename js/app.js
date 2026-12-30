@@ -132,7 +132,8 @@ function itemHTML(it, key) {
     body = it.attempts
       ? `<div class="big">${it.attempts.join(' → ')}kg</div><div class="n">세 번째는 두 번째가 RPE 9 이하였을 때만. 시도 사이 5분 이상 쉬기</div>`
       : `${it.single ? `<div class="single">먼저 싱글 <b>${it.single.kg}kg × 1</b> · ${rpeText(it.single.rpe)}</div>` : ''}
-        <div class="big">${it.kg}kg <span>× ${it.reps}회 × ${it.sets}세트</span></div><div class="n">${rpeText(it.rpe)}</div>${it.kind === 'heavy' ? plateHTML(it.kg) : ''}`;
+        <div class="big">${it.kg}kg <span>× ${it.reps}회 × ${it.sets}세트</span></div><div class="n">${rpeText(it.rpe)}</div>${it.kind === 'heavy' ? plateHTML(it.kg) : ''}
+        ${it.back ? `<div class="back">백오프 <b>${it.back.kg}kg × ${it.back.reps}회 × ${it.back.sets}세트</b></div>` : ''}`;
     body += [...it.notes, ...it.cues].map((x) => `<div class="tip">${esc(x)}</div>`).join('');
   } else if (it.type === 'hyp') {
     body = `<ul class="acc">${it.list.map((a) => `<li><span>${esc(a.name)}</span><b>${esc(a.reps)}회 × ${a.sets}</b></li>`).join('')}</ul><div class="n">2회 남기고 멈추기${it.extra ? ` · 자세 보완으로 추가: ${esc(it.extra)}` : ''}</div>`;
@@ -147,7 +148,7 @@ function itemHTML(it, key) {
 const itemsHTML = (d) => d.items.map((it, i) => itemHTML(it, itemKey(d.date, it, i))).join('');
 // 접힌 카드의 한 줄 요약
 function briefHTML(d) {
-  const main = d.items.filter((i) => i.type !== 'hyp').map((i) => (i.type === 'run' ? `${i.title} ${i.head}` : i.attempts ? i.title : `${i.kind === 'heavy' ? '' : `${i.title.replace(/ \(.*/, '')} `}${i.kg}kg × ${i.reps} × ${i.sets}세트`));
+  const main = d.items.filter((i) => i.type !== 'hyp').map((i) => (i.type === 'run' ? `${i.title} ${i.head}` : i.attempts ? i.title : `${i.kind === 'heavy' ? '' : `${i.title.replace(/ \(.*/, '')} `}${i.back ? `${i.kg}kg × ${i.reps}, 백오프 ${i.back.kg}kg × ${i.back.reps} × ${i.back.sets}세트` : `${i.kg}kg × ${i.reps} × ${i.sets}세트`}`));
   return main.map((x) => `<span>${esc(x)}</span>`).join('');
 }
 function bindDone(root) {
