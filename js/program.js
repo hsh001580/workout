@@ -4,6 +4,7 @@
 //
 // 일정 원칙: 84일의 순서는 고정. 쉬고 싶으면 아무 세션 앞에 휴식을 넣고, 그 뒤가 하루씩 밀림
 //  → 휴식은 세션 사이를 벌리기만 하므로 롱 런이 스쿼트 전날로 가거나 하체 날이 붙는 일이 없음
+// 시작 무게: 시작 직전에 하던 무게에서 이어감 (최근 기록을 상한 없이 반영, 1주차 본세트는 마지막 본세트보다 가볍지 않게)
 // 무게 원칙: 기준 1RM은 프로그램 동안 고정 (바꿀 때는 사용자가 직접·제안 수락) → 주차 사이 무게가 저절로 흔들리지 않음
 import { LIFT_KO, pctOf, liftE1rm, logE1rm, plateStep, readinessOf, garminCheckin, techniqueOf, painSwapOf, recentCount } from './coach.js';
 
@@ -70,19 +71,36 @@ export function progOf(state) {
   const late = (state.settings?.startDate || '') > DEFAULT.start; // 그 뒤에 처음 설치한 경우
   const start = p.start || (late ? state.settings.startDate : DEFAULT.start);
   const rests = p.rests || (p.start || late ? {} : DEFAULT.rests);
-  const base = {};
-  const auto = {};
+  const p2 = { start, rests, base: {}, auto: {}, baseAt: p.baseAt || {}, sb: {}, last: {} };
   for (const l of LIFT_KEYS) {
-    if (Number(p.base?.[l]) > 0) base[l] = Number(p.base[l]);
-    else {
-      // 시작일 전까지의 기록으로 추정한 1RM. 기록이 3세션보다 적으면 설정의 처방 보정(±kg)을 더함
-      const e = liftE1rm(l, state.formLogs || [], state.settings, start).e1rm;
-      const adj = recentCount(l, state.formLogs || [], start) < 3 ? Number(state.settings[l + 'AdjKg']) || 0 : 0;
-      base[l] = roundTo(e + adj, 2.5);
-      auto[l] = true;
-    }
+    // 시작일 전까지의 기록으로 추정한 1RM. 주당 상승 상한은 쓰지 않음(실제로 든 무게보다 낮게 시작하게 됨).
+    // 최근 3주 기록이 없고 전체도 3세션보다 적으면 설정의 처방 보정(±kg)을 더함
+    const e = liftE1rm(l, state.formLogs || [], state.settings, start);
+    const last = lastTop(l, state.formLogs || [], start);
+    const adj = !last && recentCount(l, state.formLogs || [], start) < 3 ? Number(state.settings[l + 'AdjKg']) || 0 : 0;
+    const est = roundTo((e.uncapped ?? e.e1rm) + adj, 2.5);
+    const own = Number(p.base?.[l]) > 0 ? Number(p.base[l]) : 0;
+    p2.base[l] = own || est;
+    if (!own) p2.auto[l] = true;
+    // 표는 1주차 1RM 기준. 도중에 바꾼 값은 그 주의 1RM이므로 1주차 값으로 환산
+    p2.sb[l] = p2.base[l] / (own && p2.baseAt[l] ? 1 + gainAt(weekOn(p2, p2.baseAt[l])) : 1);
+    // 직접 낮춘 경우가 아니면 마지막 본세트 무게를 1주차 하한으로
+    p2.last[l] = own && own < est ? null : last;
   }
-  return { start, rests, base, auto, baseAt: p.baseAt || {} };
+  return p2;
+}
+// 12주 동안 기대하는 1RM 상승: 주당 0.6% (10주차까지). 표의 비율은 1주차 1RM 기준이고 RPE는 이 상승을 반영해 계산
+export const gainAt = (w) => 0.006 * (Math.min(10, Math.max(1, w)) - 1);
+const weekOn = (p, iso) => { const x = iso <= p.start ? { n: 0 } : slotAt(p, iso); return x ? Math.floor(x.n / 7) + 1 : 12; };
+/** w주차에 기대하는 1RM */
+export const expected = (p, lift, w) => p.sb[lift] * (1 + gainAt(w));
+/** 시작 전 3주 안의 마지막 세션에서 가장 무거웠던 세트 (통증·변형·RPE 9 초과 제외) */
+function lastTop(lift, logs, start) {
+  const from = addDays(start, -21);
+  const ok = logs.filter((f) => f.lift === lift && f.date < start && f.date >= from && !f.pain && !f.variation && Number(f.weight) > 0 && Number(f.reps) > 0 && !(Number(f.rpe) > 9));
+  const day = ok.map((f) => f.date).sort().at(-1);
+  const top = ok.filter((f) => f.date === day).sort((a, b) => b.weight - a.weight)[0];
+  return top ? { kg: Number(top.weight), reps: Number(top.reps) } : null;
 }
 
 const restsUpTo = (p, n) => Object.entries(p.rests).reduce((a, [k, v]) => a + (Number(k) <= n ? v : 0), 0);
@@ -136,26 +154,28 @@ export function shiftToToday(state, today) {
 const lifts = (n) => (n < 77 ? n % 7 !== 6 : [77, 79, 82].includes(n));
 
 // ───────── 처방 표: [세트, 반복, 기준 1RM 비율] · 1~11주 ─────────
+const PRESS = [[3, 3, 0.86], [4, 3, 0.865], [4, 3, 0.88], [2, 3, 0.78], [3, 3, 0.895], [4, 2, 0.915], [4, 2, 0.935], [2, 2, 0.82], [3, 2, 0.945], [2, 2, 0.96], [2, 2, 0.87]];
 const MAIN = {
-  squat: [[4, 6, 0.73], [4, 6, 0.755], [4, 6, 0.775], [2, 5, 0.7], [4, 4, 0.8], [4, 4, 0.825], [4, 3, 0.855], [2, 3, 0.77], [3, 3, 0.87], [3, 2, 0.9], [2, 2, 0.82]],
-  bench: [[4, 5, 0.76], [4, 5, 0.78], [4, 5, 0.8], [2, 5, 0.72], [5, 3, 0.83], [5, 3, 0.85], [5, 3, 0.865], [2, 3, 0.78], [4, 2, 0.89], [4, 2, 0.905], [3, 2, 0.85]],
-  deadlift: [[4, 3, 0.77], [4, 3, 0.795], [4, 3, 0.82], [2, 3, 0.73], [4, 3, 0.835], [4, 2, 0.87], [4, 2, 0.885], [2, 2, 0.77], [3, 2, 0.895], [2, 2, 0.88], [1, 2, 0.8]],
-  ohp: [[4, 5, 0.76], [4, 5, 0.78], [4, 5, 0.8], [2, 3, 0.75], [4, 3, 0.83], [4, 3, 0.85], [4, 3, 0.865], [2, 3, 0.78], [3, 2, 0.89], [3, 2, 0.905], [2, 2, 0.82]],
-  pauseSquat: [[3, 5, 0.62], [3, 5, 0.64], [3, 5, 0.66], [2, 5, 0.58], [3, 4, 0.68], [3, 4, 0.7], [3, 4, 0.72], [2, 4, 0.6], [2, 3, 0.74], [2, 3, 0.76]],
-  benchVol: [[3, 8, 0.65], [3, 8, 0.67], [3, 8, 0.69], [2, 8, 0.62], [3, 6, 0.72], [3, 6, 0.74], [3, 6, 0.76], [2, 6, 0.66], [3, 5, 0.77], [3, 5, 0.79]],
-  ohpVol: [[3, 6, 0.75], [3, 6, 0.765], [3, 6, 0.78], [2, 4, 0.75], [3, 5, 0.79], [3, 5, 0.805], [3, 5, 0.82], [2, 4, 0.75], [3, 4, 0.83], [2, 4, 0.84], [2, 3, 0.75]],
+  squat: [[3, 5, 0.8], [4, 5, 0.81], [4, 5, 0.825], [2, 4, 0.74], [4, 4, 0.85], [4, 3, 0.88], [4, 3, 0.9], [2, 3, 0.78], [3, 2, 0.93], [2, 2, 0.95], [2, 2, 0.85]],
+  bench: PRESS,
+  ohp: PRESS,
+  deadlift: [[3, 3, 0.83], [4, 3, 0.845], [4, 3, 0.86], [2, 3, 0.75], [3, 3, 0.88], [3, 2, 0.905], [3, 2, 0.92], [2, 2, 0.78], [3, 2, 0.935], [2, 2, 0.95], [1, 2, 0.84]],
+  pauseSquat: [[3, 5, 0.65], [3, 5, 0.67], [3, 5, 0.69], [2, 5, 0.58], [3, 4, 0.71], [3, 4, 0.73], [3, 4, 0.75], [2, 4, 0.6], [2, 3, 0.78], [2, 3, 0.8]],
+  benchVol: [[3, 5, 0.75], [3, 5, 0.765], [3, 5, 0.78], [2, 5, 0.68], [3, 4, 0.8], [3, 4, 0.82], [3, 4, 0.835], [2, 4, 0.7], [3, 3, 0.85], [2, 3, 0.865]],
+  ohpVol: [[3, 6, 0.75], [3, 6, 0.765], [3, 6, 0.78], [2, 4, 0.75], [3, 5, 0.8], [3, 5, 0.82], [3, 5, 0.835], [2, 4, 0.75], [3, 4, 0.86], [2, 4, 0.875], [2, 3, 0.77]],
 };
 // 본세트 전 무거운 싱글 (주차: 비율)
+const TOP1 = { 5: 0.92, 6: 0.94, 7: 0.96, 9: 0.98, 10: 1 };
 const SINGLE = {
-  squat: { 5: 0.88, 6: 0.9, 7: 0.92, 9: 0.92, 10: 0.95 },
-  bench: { 5: 0.88, 6: 0.9, 7: 0.92, 9: 0.92, 10: 0.95 },
-  deadlift: { 7: 0.92, 10: 0.95, 11: 0.9 },
-  ohp: { 7: 0.92, 9: 0.92, 10: 0.95 },
+  squat: TOP1,
+  bench: TOP1,
+  deadlift: { 7: 0.96, 10: 1, 11: 0.94 },
+  ohp: { 7: 0.96, 9: 0.98, 10: 1 },
 };
 const LIFT_OF = { pauseSquat: 'squat', benchVol: 'bench', ohpVol: 'ohp' };
 export const isLight = (w) => w === 4 || w === 8 || w === 11;
 export const PHASES = [
-  { from: 1, to: 3, name: '기반', text: '반복과 세트를 쌓아 근육과 동작을 만듭니다.' },
+  { from: 1, to: 3, name: '기반', text: '지금 하던 무게에서 이어서 세트를 늘리고 조금씩 올립니다.' },
   { from: 4, to: 4, name: '회복 주', text: '무게는 조금만 내리고 세트를 절반으로 줄입니다.' },
   { from: 5, to: 7, name: '강화', text: '반복을 줄이고 무게를 올립니다. 본세트 전에 무거운 싱글로 그날 상태를 봅니다.' },
   { from: 8, to: 8, name: '회복 주', text: '무거운 구간에 들어가기 전에 피로를 뺍니다.' },
@@ -165,7 +185,7 @@ export const PHASES = [
 ];
 export const phaseOf = (w) => PHASES.find((x) => w >= x.from && w <= x.to);
 /** 주차별 스쿼트 최고 강도 (주차 막대용) */
-export const peakOf = (w) => (w === 12 ? 1 : Math.max(MAIN.squat[w - 1][2], SINGLE.squat[w] || 0, w === 11 ? 0.9 : 0));
+export const peakOf = (w) => (w === 12 ? 1.05 : Math.max(MAIN.squat[w - 1][2], SINGLE.squat[w] || 0, w === 11 ? 0.94 : 0));
 
 /** 반복·비율 → RPE (0.5 단위, 5 이하는 5) */
 export function rpeOf(reps, pct) {
@@ -176,11 +196,12 @@ export function rpeOf(reps, pct) {
 
 // 무게 단위 반올림 때문에 생기는 역행 방지 (모든 표 공통, 회복·감량 주 제외):
 //  어떤 주도 앞 주보다 가볍지 않고, 반복이 줄면 반드시 한 단위 이상 무겁게 (70×3 다음에 70×2가 나오지 않게)
-function loadOf(key, w, base, step, min = 0) {
+// last: 시작 직전 본세트. 1주차 반복 수 이상으로 든 무게면 거기서부터 시작
+function loadOf(key, w, base, step, min = 0, last = null) {
   const t = MAIN[key];
   const rnd = (p) => Math.max(20, min, roundTo(base * p, step));
   if (isLight(w)) return rnd(t[w - 1][2]);
-  let kg = 0;
+  let kg = last && last.reps >= t[0][1] ? roundTo(last.kg, step) : 0;
   let reps = 0;
   for (let i = 1; i <= w; i++) {
     if (isLight(i)) continue;
@@ -191,12 +212,12 @@ function loadOf(key, w, base, step, min = 0) {
   return kg;
 }
 // 싱글은 그 주 본세트보다 무겁고, 앞 주 싱글보다 가볍지 않게
-function singleOf(lift, w, base, step, min) {
+function singleOf(lift, w, base, step, min, last) {
   if (!SINGLE[lift][w]) return null;
   let kg = 0;
   for (let i = 1; i <= w; i++) {
     if (!SINGLE[lift][i] || (isLight(i) && i !== w)) continue;
-    const v = Math.max(roundTo(base * SINGLE[lift][i], step), loadOf(lift, i, base, step, min) + step);
+    const v = Math.max(roundTo(base * SINGLE[lift][i], step), loadOf(lift, i, base, step, min, last) + step);
     kg = isLight(i) ? v : Math.max(kg, v);
   }
   return kg;
@@ -267,10 +288,12 @@ export function planDay(state, n, { stats = null, today = isoOf(new Date()) } = 
   const lift = (key, kind, title, spec) => {
     const l = LIFT_OF[key] || key;
     const min = l === 'ohp' ? Number(settings.ohpMinKg) || 0 : 0;
-    const base = p.base[l];
+    const base = p.sb[l];
+    const now = expected(p, l, w);
+    const last = kind === 'heavy' ? p.last[l] : null;
     let [sets, reps] = spec || MAIN[key][w - 1];
-    let kg = spec ? Math.max(20, min, roundTo(base * spec[2], step)) : loadOf(key, w, base, step, min);
-    let single = kind === 'heavy' && !spec ? singleOf(l, w, base, step, min) : null;
+    let kg = spec ? Math.max(20, min, roundTo(base * spec[2], step)) : loadOf(key, w, base, step, min, last);
+    let single = kind === 'heavy' && !spec ? singleOf(l, w, base, step, min, last) : null;
     if (l === 'squat' && w === 11) single = null;
     const notes = [];
     let name = title || LIFT_KO[l];
@@ -281,7 +304,7 @@ export function planDay(state, n, { stats = null, today = isoOf(new Date()) } = 
     }
     const swap = painSwapOf(l, state.formLogs || [], checkin, date);
     if (swap) { name = swap.name; kg = Math.max(20, roundTo(kg * 0.8, step)); single = null; notes.push(`${swap.why} → 대체 운동, 무게 20%↓`); }
-    const it = { type: 'lift', lift: l, kind, title: name, sets, reps, kg, rpe: rpeOf(reps, kg / base), pct: kg / base, single: single ? { kg: single, rpe: rpeOf(1, single / base) } : null, notes, cues: [] };
+    const it = { type: 'lift', lift: l, kind, title: name, sets, reps, kg, rpe: rpeOf(reps, kg / now), pct: kg / base, single: single ? { kg: single, rpe: rpeOf(1, single / now) } : null, notes, cues: [] };
     if (key === 'pauseSquat' || key === 'benchVol' || swap) it.variation = true;
     if (kind === 'heavy') {
       const t = techniqueOf(l, state.formLogs || [], date);
@@ -306,7 +329,7 @@ export function planDay(state, n, { stats = null, today = isoOf(new Date()) } = 
     if (k === 2) { lift('bench', 'light', '', [3, 1, 0.75]); lift('ohp', 'light', '', [2, 2, 0.75]); }
     if (k === 5) {
       for (const l of ['squat', 'bench', 'deadlift']) {
-        const a = attempts(p.base[l], step);
+        const a = attempts(expected(p, l, 12), step);
         items.push({ type: 'lift', lift: l, kind: 'heavy', test: true, title: `${LIFT_KO[l]} 측정`, attempts: a, kg: a[1], reps: 1, sets: 3, rpe: 9, single: null, notes: [], cues: [] });
       }
     }
@@ -318,14 +341,14 @@ export function planDay(state, n, { stats = null, today = isoOf(new Date()) } = 
     if (k === 1) { lift('bench', 'heavy'); light(); acc(); run('quality'); }
     if (k === 2) { lift('ohp', 'heavy'); run('easy'); }
     if (k === 3) {
-      if (w === 11) lift('squat', 'light', '스쿼트 싱글 (데드 전에)', [1, 1, 0.9]);
+      if (w === 11) lift('squat', 'light', '스쿼트 싱글 (데드 전에)', [1, 1, 0.94]);
       lift('deadlift', 'heavy');
       if (w < 11) lift('pauseSquat', 'volume', '멈춤 스쿼트 (하단 2초)');
       acc();
     }
     if (k === 4) {
       if (w < 11) lift('benchVol', 'volume', '벤치 볼륨 (가슴 1초 멈춤)');
-      else { lift('bench', 'light', '벤치 싱글', [1, 1, 0.9]); lift('bench', 'light', '벤치 백오프', [2, 2, 0.8]); }
+      else { lift('bench', 'light', '벤치 싱글', [1, 1, 0.94]); lift('bench', 'light', '벤치 백오프', [2, 2, 0.85]); }
       light(); acc(); run('easy');
     }
     if (k === 5) { lift('ohpVol', 'volume', 'OHP 볼륨'); run('long'); }
@@ -370,10 +393,12 @@ export function baseSuggestions(state, today) {
     const v = Object.entries(by).sort(([a], [b]) => a.localeCompare(b)).slice(-3).map(([, e]) => e);
     if (v.length < 2) continue;
     const est = v.reduce((a, b) => a + b, 0) / v.length;
-    const r = est / p.base[l];
+    const cur = expected(p, l, weekOn(p, today)); // 계획대로 늘었을 때의 1RM
+    const r = est / cur;
     if (Math.abs(r - 1) < 0.025) continue;
-    const to = roundTo(p.base[l] * Math.min(1.05, Math.max(0.95, r)), 2.5);
-    if (to !== p.base[l]) out.push({ lift: l, from: p.base[l], to, est: Math.round(est), n: v.length });
+    const from = roundTo(cur, 2.5);
+    const to = roundTo(cur * Math.min(1.05, Math.max(0.95, r)), 2.5);
+    if (to !== from) out.push({ lift: l, from, to, est: Math.round(est), n: v.length });
   }
   return out;
 }

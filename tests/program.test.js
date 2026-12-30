@@ -90,9 +90,9 @@ test('사용자 조건: OHP 주 4회·60kg 이상, 데드·벤치 본세트 저�
   }
   // 예전에 지적된 경우: 70×3 다음이 70×2가 되지 않음
   const h = (w) => planDay(s, (w - 1) * 7 + 2, o).items[0];
-  assert.equal(h(7).reps, 3);
-  assert.equal(h(9).reps, 2);
-  assert.ok(h(9).kg > h(7).kg);
+  assert.equal(h(5).reps, 3);
+  assert.equal(h(6).reps, 2);
+  assert.ok(h(6).kg > h(5).kg);
 });
 
 test('러닝: 힘든 러닝·롱 런은 하체 날과 그 전날에 없음, 주 4회', () => {
@@ -145,6 +145,24 @@ test('기준 1RM: 시작 뒤 기록으로 저절로 바뀌지 않고, 2세션 �
   s.coach.prog.base = { squat: g.to };
   s.coach.prog.baseAt = { squat: '2027-01-12' };
   assert.deepEqual(baseSuggestions(s, '2027-01-12'), []);
+});
+
+test('시작 무게: 시작 직전에 하던 무게에서 이어짐 (벤치 105×3 다음이 87.5나 75가 되지 않음)', () => {
+  const L = (date, lift, weight, reps, rpe = 8) => ({ date, lift, weight, reps, rpe });
+  const s = mk({ formLogs: [
+    L('2026-12-15', 'bench', 95, 3), L('2026-12-18', 'bench', 97.5, 3), L('2026-12-22', 'bench', 100, 3), L('2026-12-25', 'bench', 102.5, 3), L('2026-12-29', 'bench', 105, 3),
+    L('2026-12-28', 'squat', 125, 5), L('2026-12-24', 'ohp', 70, 3), L('2026-12-26', 'deadlift', 160, 3),
+  ] });
+  const first = (k) => planDay(s, k, o).items[0];
+  assert.deepEqual([first(1).kg, first(1).reps], [105, 3]);
+  assert.ok(Math.abs(first(0).kg - 125) <= 2.5, `스쿼트 ${first(0).kg}`);
+  assert.equal(first(2).kg, 70);
+  assert.ok(Math.abs(first(3).kg - 160) <= 5, `데드 ${first(3).kg}`);
+  assert.ok(first(4).kg >= 105 * 0.85 && first(4).reps <= 5); // 볼륨 날
+  s.formLogs[4].rpe = 9; // 힘들었어도 하던 무게보다 내려가지 않음
+  assert.equal(first(1).kg, 105);
+  s.coach = { prog: { start: '2026-12-30', rests: { 0: 1 }, base: { bench: 110 }, baseAt: { bench: '2026-12-30' } } }; // 직접 낮추면 따름
+  assert.ok(first(1).kg < 100);
 });
 
 test('RPE 계산', () => {
