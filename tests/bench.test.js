@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze, CHECKLIST } from '../js/form-analysis.js';
-import { flagsOf, prescribe, phaseAt } from '../js/coach.js';
+import { flagsOf, techniqueOf } from '../js/coach.js';
 
 // 누운 리프터 (머리가 화면 왼쪽). 오른쪽 측면 관절만 보임
 function benchSet({ touch = 0.3, jcurve = true, descent = 1.5, pause = 0.6, buttLift = 0, shoulderLift = 0, feet = 0, reps = 3, touches = null } = {}) {
@@ -70,20 +70,18 @@ test('J 경로 없이 수직으로 밀면 지적, 터치가 회차마다 다르�
   assert.match(texts(vary).join('\n'), /터치 위치가 회차마다 다름/);
 });
 
-test('벤치 결함 → 코칭 처방 (엉덩이 뜸 → 피트업 벤치, 견갑 풀림 → 스포토 프레스·페이스 풀)', () => {
+test('벤치 결함 → 큐·보조 운동 (엉덩이 뜸, 견갑 풀림 → 페이스 풀, 발)', () => {
   const issues = [{ level: 'bad', text: '엉덩이가 벤치에서 뜸 (대회 실격): 레그 드라이브는', n: 3 }];
   const f = flagsOf(issues.map((i) => i.text));
   assert.equal(f.buttLift, 1);
-  const settings = { squat1rm: 140, bench1rm: 100, deadlift1rm: 180, ohp1rm: 60 };
   const st = (texts2) => ({ formLogs: [{ lift: 'bench', date: '2026-11-20', weight: 80, reps: 5, rpe: 8, score: 70, issues: texts2.map((t) => ({ level: 'warn', text: t })) }], runLogs: [], checkins: {}, coach: {} });
-  const rx1 = prescribe('bench', { state: st(['엉덩이가 벤치에서 뜸 (대회 실격)']), settings, phase: phaseAt(0, {}), date: '2026-11-24' });
-  assert.match(rx1.variation.name, /피트업 벤치/);
-  const rx2 = prescribe('bench', { state: st(['프레스 중 어깨가 들림 (견갑 풀림)']), settings, phase: phaseAt(0, {}), date: '2026-11-24' });
-  assert.match(rx2.variation.name, /스포토 프레스/);
-  assert.ok(rx2.accessories.some((a) => /페이스 풀/.test(a)));
-  const rx3 = prescribe('bench', { state: st(['발이 움직임: 셋업에서']), settings, phase: phaseAt(0, {}), date: '2026-11-24' });
-  assert.equal(rx3.variation, null); // 큐만 처방
-  assert.ok(rx3.cues.some((c) => /발 위치/.test(c)));
+  const rx1 = techniqueOf('bench', st(['엉덩이가 벤치에서 뜸 (대회 실격)']).formLogs, '2026-11-24');
+  assert.match(rx1.cue, /엉덩이는 벤치에 붙인 채/);
+  const rx2 = techniqueOf('bench', st(['프레스 중 어깨가 들림 (견갑 풀림)']).formLogs, '2026-11-24');
+  assert.match(rx2.cue, /견갑/);
+  assert.ok(rx2.acc.some((a) => /페이스 풀/.test(a)));
+  const rx3 = techniqueOf('bench', st(['발이 움직임: 셋업에서']).formLogs, '2026-11-24');
+  assert.ok(/발 위치/.test(rx3.cue));
 });
 
 test('벤치 체크리스트에 호흡은 락아웃 기준, 복압 항목 없음', () => {

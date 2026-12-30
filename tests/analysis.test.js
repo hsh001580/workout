@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze, angle } from '../js/form-analysis.js';
-import { buildWeek, sessionFor, paces, fmtPace } from '../js/program.js';
+import { paces, fmtPace } from '../js/program.js';
 import { evaluateRun, vdot, predictTime, runStats } from '../js/run-analysis.js';
 import { detectType, decrypt } from '../js/garmin.js';
 import { readFileSync, existsSync } from 'node:fs';
@@ -110,31 +110,7 @@ test('벤치: 락아웃 불완전 감지', () => {
   assert.ok(res.reps.some((r) => r.issues.some((i) => i.text.includes('락아웃 불완전'))));
 });
 
-test('주간 프로그램: 4일 로테이션 + 러닝 배치', () => {
-  const s = { squat1rm: 140, bench1rm: 100, deadlift1rm: 180, ohp1rm: 60, tmPercent: 90, weeklyKm: 24, fiveK: '25:00', startDate: '2026-11-23' };
-  const w = buildWeek(s, 0);
-  const keys = w.days.map((d) => d.rotation.key).join('');
-  assert.equal(keys, 'ACBDACB'); // B → 휴식 → A → C 순서
-  const sq = w.days[0].items.find((i) => i.lift === 'squat');
-  assert.match(sq.detail, /5세트 × 5회 @ 95kg/); // 140*0.9*0.75 = 94.5 → 95
-  assert.ok(w.days[0].items.some((i) => i.lift === 'ohp'));
-  assert.ok(w.days[2].items.some((i) => i.lift === 'deadlift') && w.days[2].items.some((i) => i.lift === 'bench'));
-  const runs = w.days.flatMap((d) => d.items.filter((i) => i.type === 'run').map((i) => ({ ...i, rot: d.rotation.key })));
-  assert.equal(runs.length, 4);
-  // 고강도 러닝은 하체 날(A,B)에 배치하지 않음
-  // 고강도 러닝은 하체 날(A,B)엔 저녁(웨이트 6시간 뒤) 템포·인터벌만, 롱 런은 하체 날 금지
-  for (const r of runs.filter((x) => x.runType !== 'easy')) assert.ok(!['A', 'B'].includes(r.rot) || (r.evening && r.runType !== 'long'), JSON.stringify(r));
-  const km = runs.reduce((a, i) => a + i.km, 0);
-  assert.ok(Math.abs(km - 24) <= 2, `km ${km}`);
-  assert.ok(buildWeek(s, 3).weeklyKm < w.weeklyKm); // 디로드
-  assert.ok(buildWeek(s, 4).tm.squat > w.tm.squat); // 다음 주기 증량
-  // 월요일이 아닌 시작일에도 요일·처방 일치
-  const w2 = buildWeek({ ...s, startDate: '2026-11-26' }, 0);
-  assert.equal(w2.days[0].name, '목');
-  assert.equal(sessionFor({ ...s, startDate: '2026-11-26' }, new Date('2026-11-27T09:00:00')).rotation.key, 'C');
-});
-
-test('가민 기록 기반 러닝 처방', () => {
+test('가민 기록 통계', () => {
   const today = new Date('2026-11-23T08:00:00');
   const logs = [];
   for (let d = 1; d <= 28; d += 2) {
@@ -146,11 +122,6 @@ test('가민 기록 기반 러닝 처방', () => {
   assert.ok(st.baseKm <= st.avg4 * 1.08 + 0.5);
   assert.equal(st.longest, 12);
   assert.ok(st.fiveKSec > 1100 && st.fiveKSec < 1250, `5k ${st.fiveKSec}`); // VO2max 52 ≈ 19분대
-  const s = { squat1rm: 140, bench1rm: 100, deadlift1rm: 180, ohp1rm: 60, tmPercent: 90, weeklyKm: 10, fiveK: '30:00', startDate: '2026-11-23' };
-  const w = buildWeek(s, 0, st);
-  assert.equal(w.weeklyKm, st.baseKm);
-  const long = w.days.flatMap((d) => d.items).find((i) => i.runType === 'long');
-  assert.ok(long.km <= 14, `long ${long.km}`); // 최장 12km + 2km 이내
   assert.equal(runStats([], today), null);
 });
 

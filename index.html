@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f172a" />
+  <meta name="theme-color" content="#c8102e" />
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icons/icon-192.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -17,16 +17,15 @@
 <body>
   <header class="topbar">
     <h1>하이브리드 트레이닝</h1>
-    <p class="sub">파워리프팅 · 근비대 · 러닝</p>
   </header>
 
   <nav class="tabs" role="tablist">
-    <button data-tab="today" class="active">오늘</button>
-    <button data-tab="program">주간 프로그램</button>
-    <button data-tab="form">세트 기록</button>
-    <button data-tab="run">러닝 평가</button>
-    <button data-tab="history">기록</button>
-    <button data-tab="settings">설정</button>
+    <button data-tab="today" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M9 3v4M15 3v4"/></svg>오늘</button>
+    <button data-tab="program"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M10 20V7M15 20v-6M20 20V4"/></svg>주간</button>
+    <button data-tab="form"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18M6 7v10M18 7v10M9 9v6M15 9v6"/></svg>세트</button>
+    <button data-tab="run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18c4 0 3-6 7-6s4-6 9-6M16 6h4v4"/></svg>러닝</button>
+    <button data-tab="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h16M7 15l4-5 3 3 5-7"/></svg>추이</button>
+    <button data-tab="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>설정</button>
   </nav>
 
   <main>
@@ -35,20 +34,18 @@
 
     <!-- 주간 프로그램 -->
     <section id="tab-program" class="tab">
-      <div class="row between">
-        <button class="ghost" id="prevWeek">◀ 이전 주</button>
-        <div id="weekTitle" class="week-title"></div>
-        <button class="ghost" id="nextWeek">다음 주 ▶</button>
-      </div>
-      <div id="weekMeta" class="muted center"></div>
+      <div id="weekBars" class="week-bars" role="group" aria-label="주차 고르기"></div>
+      <h2 id="weekTitle" class="week-title"></h2>
+      <p id="weekMeta" class="muted"></p>
       <div id="weekGrid" class="week-grid"></div>
+      <details class="card" id="progSettings"></details>
     </section>
 
     <!-- 자세 평가 -->
     <section id="tab-form" class="tab">
       <div class="card">
         <h2>세트 기록 · 자세 평가</h2>
-        <p class="muted">오늘 <b>탑세트</b>의 무게·반복·RPE를 기록하세요. 영상(선택)을 올리면 자세와 바벨 속도까지 평가하고, 이 기록과 느낌으로 다음 세션이 자동 설계됩니다. 영상은 기기 밖으로 전송되지 않습니다.</p>
+        <p class="muted">오늘 <b>탑세트</b>의 무게·반복·RPE를 기록하세요. 영상(선택)을 올리면 자세와 바벨 속도까지 평가하고, 이 기록으로 기준 1RM 조정을 제안합니다. 영상은 기기 밖으로 전송되지 않습니다.</p>
         <div class="grid2">
           <label>종목
             <select id="formLift">
@@ -161,7 +158,6 @@
           <label>스쿼트 1RM (kg) <input type="number" name="squat1rm" step="2.5" /></label>
           <label>벤치 1RM (kg) <input type="number" name="bench1rm" step="2.5" /></label>
           <label>데드리프트 1RM (kg) <input type="number" name="deadlift1rm" step="2.5" /></label>
-          <label>트레이닝 맥스 (% of 1RM) <input type="number" name="tmPercent" min="80" max="100" /></label>
           <label>가장 작은 원판 (한쪽)
             <select name="minPlate">
               <option value="0.5">0.5kg (1kg 단위)</option>
@@ -174,33 +170,27 @@
           <label>오버헤드프레스 최소 훈련 중량 (kg, 0 = 제한 없음) <input type="number" name="ohpMinKg" step="5" min="0" /></label>
           <label>오버헤드프레스 기준 무게: 6회 (kg) <input type="number" name="ohpRef6" step="5" min="0" /></label>
           <label>오버헤드프레스 기준 무게: 3회 (kg) <input type="number" name="ohpRef3" step="5" min="0" /></label>
-          <p class="muted small" style="grid-column: 1 / -1">기준 무게(RPE 8 기준)를 넣으면 1RM % 대신 이 반복-무게 관계로 처방합니다 (예: 6회 60kg · 3회 70kg → 5회 65 · 4회 65 · 2회 75). 세트 기록이 쌓여 추정 1RM이 오르면 같은 비율로 올라갑니다. 비우면 1RM 기준.</p>
-          <label>처방 보정: 스쿼트 (kg, ±) <input type="number" name="squatAdjKg" step="5" /></label>
-          <label>처방 보정: 벤치 (kg, ±) <input type="number" name="benchAdjKg" step="5" /></label>
-          <label>처방 보정: 데드리프트 (kg, ±) <input type="number" name="deadliftAdjKg" step="5" /></label>
-          <label>처방 보정: 오버헤드프레스 (kg, ±) <input type="number" name="ohpAdjKg" step="5" /></label>
+          <p class="muted small" style="grid-column: 1 / -1">기준 무게(RPE 8 기준)를 넣으면 1RM 입력값 대신 이 무게로 1RM을 추정합니다 (예: 6회 60kg · 3회 70kg). 비우면 위의 1RM을 씁니다.</p>
           <label>이전 최고: 스쿼트 (kg) <input type="number" name="squatBest" step="2.5" min="0" /></label>
           <label>이전 최고: 벤치 (kg) <input type="number" name="benchBest" step="2.5" min="0" /></label>
           <label>이전 최고: 데드리프트 (kg) <input type="number" name="deadliftBest" step="2.5" min="0" /></label>
           <label>이전 최고: 오버헤드프레스 (kg, 0 = 없음) <input type="number" name="ohpBest" step="2.5" min="0" /></label>
           <label>재훈련 모드 <select name="retrain"><option value="on">켜기</option><option value="off">끄기</option></select></label>
-          <p class="muted small" style="grid-column: 1 / -1">재훈련 모드: 추정 1RM이 이전 최고의 90% 미만인 동안 최근 2세션 중 좋은 기록을 바로 반영합니다. 스쿼트·데드는 지난 세션이 목표 RPE 이하·자세 좋음이면 한 단위(원판 설정 기준, 1.25kg 원판이면 2.5kg) 더 올립니다 (벤치·OHP는 추가 증량 없음). 모든 종목은 추정 1RM 주당 상승 폭에 상한이 있습니다: 90% 전까지 이전 최고의 스쿼트·데드 1.5% · 벤치·OHP 1%, 이후 절반 (처음 3세션은 보정 구간이라 상한 없음). 처방 보정(±kg)은 기록이 3세션 쌓이면 자동 해제됩니다. 무게·반복·RPE를 기록해야 작동합니다.</p>
-          <label>주간 러닝 거리 (km, 가민 기록 없을 때) <input type="number" name="weeklyKm" min="5" max="150" /></label>
+          <p class="muted small" style="grid-column: 1 / -1">재훈련 모드: 추정 1RM이 이전 최고의 90% 미만인 동안 최근 2세션 중 좋은 기록을 바로 반영합니다. 추정 1RM이 오르는 폭에는 주당 상한이 있습니다.</p>
           <label>최근 5K 기록 (mm:ss, 가민 기록 없을 때) <input type="text" name="fiveK" /></label>
           <label>최대 심박 <input type="number" name="hrMax" /></label>
           <label>안정시 심박 <input type="number" name="hrRest" /></label>
-          <label>로테이션 시작일 (이날이 OHP+스쿼트) <input type="date" name="startDate" /></label>
         </form>
         <button id="saveSettings" class="primary">저장</button>
         <span id="settingsMsg" class="muted"></span>
       </div>
       <div class="card">
         <h2>현재 추정 1RM (자동)</h2>
-        <p class="muted">탑세트 기록(무게·반복·RPE, 없으면 바벨 속도)으로 계속 갱신됩니다. 위의 1RM 입력값은 기록이 쌓이기 전 출발점입니다.</p>
+        <p class="muted">탑세트 기록(무게·반복·RPE, 없으면 바벨 속도)으로 계속 갱신됩니다. 프로그램 무게는 주간 화면의 기준 1RM으로 계산하고, 추정치가 많이 달라지면 오늘 화면에서 바꿀지 물어봅니다.</p>
         <div id="e1rmTable" class="stats"></div>
       </div>
-      <div class="card">
-        <h2>자세 평가 기준</h2>
+      <details class="card">
+        <summary><h2>자세 평가 기준</h2></summary>
         <p class="muted">기본은 '지속 성장': 부하 위험(허리·어깨·무릎) → 세트 후반 무너짐 → 효율 → 가동범위 → 일관성 순으로 봅니다. 대회 준비 모드에서만 IPF 규정 판정을 표시합니다. 스타일에 따라 상체각·시작 자세 기준이 달라지니 내 스타일을 고르세요.</p>
         <label>평가 목적 <select id="evalPurpose"><option value="longevity">지속 성장 (부상 없이 오래 성장, 기본)</option><option value="meet">대회 준비 (IPF 규정 판정 포함)</option></select></label>
         <div class="grid2">
@@ -216,9 +206,9 @@
         </details>
         <button id="savePreset" class="primary">기준 저장</button>
         <span id="presetMsg" class="muted"></span>
-      </div>
-      <div class="card">
-        <h2>가민 파일 가져오기 (설정 없이 바로)</h2>
+      </details>
+      <details class="card">
+        <summary><h2>가민 파일 가져오기 (설정 없이 바로)</h2></summary>
         <p class="muted">가민 커넥트에서 내보낸 파일을 선택하세요. 여러 개를 한 번에 선택할 수 있고, 같은 활동은 한 번만 반영됩니다.</p>
         <ul class="muted small">
           <li><b>여러 러닝 한 번에</b>: 가민 커넥트 웹 → 활동 → 모든 활동 → 오른쪽 위 <b>CSV 내보내기</b></li>
@@ -228,9 +218,9 @@
           <input type="file" id="garminFiles" accept=".zip,.fit,.tcx,.gpx,.csv" multiple />
         </label>
         <p id="garminImportStatus" class="muted"></p>
-      </div>
-      <div class="card">
-        <h2>가민 자동 연동 (GitHub Actions)</h2>
+      </details>
+      <details class="card">
+        <summary><h2>가민 자동 연동 (GitHub Actions)</h2></summary>
         <p class="muted">GitHub Actions가 3시간마다 가민 러닝 기록을 가져와 암호화해 저장합니다. 저장소 Secrets에 넣은 <b>DATA_PASSPHRASE</b>를 입력하세요. (설정 방법은 README 참고)</p>
         <div class="grid2">
           <label>복호화 비밀번호 <input type="password" id="garminPass" autocomplete="off" /></label>
@@ -238,9 +228,9 @@
         </div>
         <button id="garminSync" class="primary">저장하고 지금 불러오기</button>
         <p id="garminStatus" class="muted"></p>
-      </div>
-      <div class="card">
-        <h2>기기 간 동기화 (PC ↔ 폰)</h2>
+      </details>
+      <details class="card">
+        <summary><h2>기기 간 동기화 (PC ↔ 폰)</h2></summary>
         <p class="muted">기록을 비밀번호로 암호화해 내 GitHub 비공개 Gist에 저장하고, 앱을 열 때·기록할 때 자동으로 합칩니다. 모든 기기에 <b>같은 토큰과 같은 비밀번호</b>를 입력하세요.</p>
         <ol class="muted small">
           <li>github.com → Settings → Developer settings → Personal access tokens → <b>Tokens (classic)</b> → Generate new token</li>
@@ -256,16 +246,16 @@
           <button id="syncOff">연결 해제</button>
         </div>
         <p id="syncStatus" class="muted"></p>
-      </div>
-      <div class="card">
-        <h2>데이터 백업</h2>
+      </details>
+      <details class="card">
+        <summary><h2>데이터 백업</h2></summary>
         <p class="muted">기록은 이 브라우저에만 저장됩니다. 기기를 바꿀 때는 내보내기 후 가져오기를 하세요.</p>
         <div class="row">
           <button id="exportData">내보내기 (JSON)</button>
           <label class="button">가져오기<input type="file" id="importData" accept="application/json" hidden /></label>
           <button id="resetData" class="danger">전체 초기화</button>
         </div>
-      </div>
+      </details>
     </section>
   </main>
 

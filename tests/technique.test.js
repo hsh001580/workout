@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { analyze } from '../js/form-analysis.js';
 import { detectStyle } from '../js/form-eval.js';
 import { DEFAULT_THRESHOLDS as BASE } from '../js/thresholds.js';
-import { flagsOf, prescribe, phaseAt } from '../js/coach.js';
 
 const rad = (d) => (d * Math.PI) / 180;
 const FPS = 15;
@@ -173,16 +172,4 @@ test('벤치 규정: 머리 들림 (코 위치가 보일 때)', () => {
   res.finalize();
   assert.match(all(res), /rule\/bad:머리 들림/);
   assert.doesNotMatch(all(analyze(bench(), 'bench', 1, T())), /머리 들림/);
-});
-
-test('규정 위반을 먼저 고치도록 처방 (히칭 → 블록 풀)', () => {
-  const settings = { squat1rm: 140, bench1rm: 100, deadlift1rm: 180, ohp1rm: 60 };
-  const issues = [
-    { level: 'warn', text: '무릎 높이에서 바가 다리에서 멀어짐' }, { level: 'warn', text: '무릎 높이에서 바가 다리에서 멀어짐' },
-    { level: 'bad', text: '당기는 중 하강·히칭 (실격)' },
-  ];
-  assert.equal(flagsOf(issues.map((i) => i.text)).downward, 1);
-  const state = { formLogs: [{ lift: 'deadlift', date: '2026-11-20', weight: 160, reps: 3, rpe: 8, score: 60, issues }], runLogs: [], checkins: {}, coach: {} };
-  const rx = prescribe('deadlift', { state, settings, phase: phaseAt(0, {}), date: '2026-11-24' });
-  assert.match(rx.variation.name, /블록 풀/);
 });

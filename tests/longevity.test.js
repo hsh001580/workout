@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { analyze } from '../js/form-analysis.js';
 import { evaluateForm, fatigueDrift } from '../js/form-eval.js';
 import { DEFAULT_THRESHOLDS as BASE } from '../js/thresholds.js';
-import { prescribe, phaseAt } from '../js/coach.js';
 
 const rad = (d) => (d * Math.PI) / 180;
 const FPS = 15;
@@ -104,27 +103,4 @@ test('평가 목적: 지속 성장 모드는 실격·대회 문구 없이 가동
   assert.ok(!life.reps.some((r) => r.issues.some((i) => i.cat === 'rule')));
   assert.match(texts(meet), /rule\/bad:상승 중 하강·재하강 \(실격\)/);
   assert.match(texts(meet), /규정 판정: 3회 중 2회 성공/);
-});
-
-const settings = { squat1rm: 140, bench1rm: 100, deadlift1rm: 180, ohp1rm: 60 };
-
-test('자세 유지 한계 강도: 무너진 세션이 2회 이상이면 그 강도 아래로 탑세트 제한', () => {
-  const log = (date, weight, breakdown) => ({ lift: 'squat', date, weight, reps: 3, rpe: 8, score: 70, issues: [], stats: { breakdown } });
-  const logs = [log('2026-11-01', 120, true), log('2026-11-05', 118, false), log('2026-11-09', 122.5, true), log('2026-11-13', 115, false)];
-  const phase = phaseAt(5, {}); // 강화 3주차: 3회 @ RPE 8.5 (약 89%)
-  const rx = prescribe('squat', { state: { formLogs: logs, runLogs: [], checkins: {}, coach: {} }, settings, phase, date: '2026-11-20' });
-  assert.ok(rx.reasons.some((r) => /자세 유지 한계 강도/.test(r)), JSON.stringify(rx.reasons));
-  assert.ok(rx.kg / rx.e1rm < 0.86, `${rx.kg}/${rx.e1rm}`);
-  const free = prescribe('squat', { state: { formLogs: logs.map((l) => ({ ...l, stats: { breakdown: false } })), runLogs: [], checkins: {}, coach: {} }, settings, phase, date: '2026-11-20' });
-  assert.ok(free.kg > rx.kg);
-});
-
-test('지난 세션 후반 무너짐 → 세트당 반복↓, 세트 수↑', () => {
-  const prev = { lift: 'squat', date: '2026-11-20', weight: 110, reps: 6, rpe: 8, score: 75, stats: { breakdown: true }, issues: [{ level: 'bad', text: '이 무게·반복 수는 지금 자세를 끝까지 유지하기 어려운 수준', cat: 'fatigue' }] };
-  const phase = phaseAt(1, {});
-  const base = prescribe('squat', { state: { formLogs: [], runLogs: [], checkins: {}, coach: {} }, settings, phase, date: '2026-11-24' });
-  const rx = prescribe('squat', { state: { formLogs: [prev], runLogs: [], checkins: {}, coach: {} }, settings, phase, date: '2026-11-24' });
-  assert.equal(rx.reps, base.reps - 1);
-  assert.equal(rx.backoff.sets, base.backoff.sets + 1);
-  assert.ok(rx.reasons.some((r) => /세트 후반에 자세가 무너짐/.test(r)));
 });

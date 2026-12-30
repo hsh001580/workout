@@ -74,11 +74,11 @@ test('암호화 → 같은 비밀번호로만 복호화', async () => {
 });
 
 test('옛 설정(최소 원판 항목 없음)이 동기화돼 와도 무게는 2.5kg 단위', async () => {
-  const { prescribe, phaseAt } = await import('../js/coach.js');
+  const { planDay } = await import('../js/program.js');
   const old = { squat1rm: 152, bench1rm: 97, deadlift1rm: 187, ohp1rm: 63, startDate: '2026-11-02' }; // minPlate 없음
-  for (const lift of ['squat', 'bench', 'deadlift', 'ohp']) {
-    const r = prescribe(lift, { state: { formLogs: [], coach: {} }, settings: old, phase: phaseAt(0, {}), date: '2026-12-01' });
-    assert.equal(r.kg % 2.5, 0, `${lift} ${r.kg}`);
+  for (let n = 0; n < 7; n++) {
+    const d = planDay({ settings: old, formLogs: [], runLogs: [], checkins: {}, coach: {} }, n, { today: '2026-12-01' });
+    for (const i of d.items.filter((x) => x.type === 'lift')) assert.equal(i.kg % 2.5, 0, `${i.title} ${i.kg}`);
   }
 });
 

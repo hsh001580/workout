@@ -1,33 +1,15 @@
-// 4일 로테이션 웨이트 + 가민 기록 기반 러닝 주간 프로그램
-// 웨이트: A(오버헤드프레스+스쿼트) → B(벤치+데드리프트) → C(등+팔 + 오버헤드프레스 2회차) → D(휴식) 반복
-// coach 컨텍스트가 있으면 코칭 엔진(coach.js)이 블록 단계·기록·자세·컨디션으로 처방을 만든다.
-import { phaseAt, prescribe, accessoryScale, garminCheckin, plateStep } from './coach.js';
+// 12주 하이브리드 프로그램 (순수 함수, DOM 없음)
+//  웨이트 4일 + OHP만 하는 짧은 날 2일 + 러닝 4회 + 휴식 1일. OHP 주 4회 (무거운 날은 3일차 하루만)
+//  기반 3주 → 회복 → 강화 3주 → 회복 → 피크 2주 → 감량기 → 1RM 측정
+//
+// 일정 원칙: 84일의 순서는 고정. 쉬고 싶으면 아무 세션 앞에 휴식을 넣고, 그 뒤가 하루씩 밀림
+//  → 휴식은 세션 사이를 벌리기만 하므로 롱 런이 스쿼트 전날로 가거나 하체 날이 붙는 일이 없음
+// 무게 원칙: 기준 1RM은 프로그램 동안 고정 (바꿀 때는 사용자가 직접·제안 수락) → 주차 사이 무게가 저절로 흔들리지 않음
+import { LIFT_KO, pctOf, liftE1rm, logE1rm, plateStep, readinessOf, garminCheckin, techniqueOf, painSwapOf, recentCount } from './coach.js';
 
-export const DAY_NAMES = ['월', '화', '수', '목', '금', '토', '일'];
-
-// 주차별 강도 (트레이닝 맥스 대비 %)
-export const WAVE = [
-  { name: '적응 주간', heavy: { sets: 5, reps: 5, pct: 75 }, backoff: { reps: 8, pct: 65 }, runMul: 1.0, quality: 'tempo' },
-  { name: '누적 주간', heavy: { sets: 5, reps: 4, pct: 80 }, backoff: { reps: 7, pct: 68 }, runMul: 1.05, quality: 'interval' },
-  { name: '강화 주간', heavy: { sets: 5, reps: 3, pct: 85 }, backoff: { reps: 6, pct: 72 }, runMul: 1.1, quality: 'cruise' },
-  { name: '디로드 주간', heavy: { sets: 3, reps: 5, pct: 60 }, backoff: null, runMul: 0.7, quality: 'strides', deload: true },
-];
-
-export const LIFT_KO = { squat: '백 스쿼트', bench: '벤치프레스', deadlift: '데드리프트', ohp: '오버헤드 프레스' };
-
-export const ROTATION = [
-  { key: 'A', title: '오버헤드프레스 + 스쿼트', lifts: ['squat', 'ohp'], hyp: [['레그 프레스', 3, '10-12'], ['사이드 레터럴 레이즈', 3, '15']] },
-  { key: 'B', title: '벤치 + 데드리프트', lifts: ['bench', 'deadlift'], hyp: [['인클라인 덤벨 프레스', 3, '8-12'], ['트라이셉스 푸시다운', 3, '12']] },
-  {
-    key: 'C', title: '등 + 팔 + 오버헤드프레스', lifts: [], secondary: ['ohp'], hyp: [
-      ['풀업 / 랫풀다운', 4, '8-10'], ['바벨 로우', 3, '8'], ['시티드 케이블 로우', 3, '10-12'], ['페이스 풀', 3, '15'],
-      ['바벨 컬', 3, '10'], ['해머 컬', 3, '12'], ['오버헤드 트라이셉스 익스텐션', 3, '12'], ['딥스 / 클로즈그립 벤치', 3, '10'],
-    ],
-  },
-  { key: 'D', title: '웨이트 휴식', lifts: [], hyp: [] },
-];
-
-const RUN_WEIGHT = { easy: 1, quality: 1.25, long: 1.8 };
+export { LIFT_KO };
+export const DAYS = 84;
+export const LIFT_KEYS = ['squat', 'bench', 'deadlift', 'ohp'];
 
 export function parseTime(str) {
   if (typeof str === 'number') return str;
@@ -69,347 +51,329 @@ export function roundTo(kg, step = 2.5) {
   return Math.round(kg / step) * step;
 }
 
-function midnight(d) {
-  const x = new Date(d);
-  x.setHours(0, 0, 0, 0);
-  return x;
-}
-
-function daysBetween(startDate, date) {
-  return Math.round((midnight(date) - new Date(startDate + 'T00:00:00')) / 86400000);
-}
-
-export function weekIndex(startDate, date = new Date()) {
-  return Math.max(0, Math.floor(daysBetween(startDate, date) / 7));
-}
-
-// ───────── 웨이트 일정 ─────────
-// 원칙: 지난 날은 '실제로 한 것'(기록), 오늘·앞으로는 마지막으로 한 세션 다음 순서 (B → 휴식 → A → C → B …: 데드·스쿼트 사이에 항상 하루 간격)
-//  · 지난 날에 기록이 없으면: 휴식 차례였으면 쉰 것, 운동 차례였으면 '못 함' → 그 세션이 다음 날로 넘어옴
-//  · 오늘·앞으로 날을 바꾸고 싶으면 plan[날짜] = 'A'|'B'|'C'|'D'(그 세션으로, 다음 날부터 그 다음 순서) 또는 'R'(쉬기, 세션은 하루 밀림)
-//  · 기록 = coach.history[날짜](완료 체크·'했음'·직접 고침) > 그날 자세 기록 (스쿼트→A, 벤치·데드→B, OHP만→C)
-export const MISSED = { key: 'S', title: '못 함 → 다음 날로', lifts: [], hyp: [], skipped: true };
-export const EXTRA_REST = { key: 'R', title: '쉬는 날 (일정 밀림)', lifts: [], hyp: [], skipped: true };
-export const BY_KEY = Object.fromEntries(ROTATION.map((r) => [r.key, r]));
-// 반복 순서: B(벤치·데드) → 휴식 → A(OHP·스쿼트) → C(등·팔·OHP) → B …
-export const ORDER = ['B', 'D', 'A', 'C'];
-const SUCC = Object.fromEntries(ORDER.map((k, i) => [k, ORDER[(i + 1) % 4]]));
-const addDaysIso = (iso, k) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + k); return isoOf(d); };
-
-// 예전 달력식 로테이션 (기록이 전혀 없을 때만 씀). rotationStart = {date, key}: 그날부터 key로 다시 시작
-export function calendarKey(settings, iso, coachState = {}) {
-  const rs = coachState.rotationStart;
-  const [from, k0] = rs?.date && iso >= rs.date && BY_KEY[rs.key] ? [rs.date, rs.key] : [settings.startDate, 'A'];
-  const n = daysBetween(from, new Date(iso + 'T12:00:00')) + ORDER.indexOf(k0);
-  return ORDER[((n % 4) + 4) % 4];
-}
-
-/** 날짜별 실제로 한 웨이트 세션 (A/B/C), '-' = 안 했음 확인 */
-export function liftRecords(state = {}) {
-  const rec = {};
-  const rank = { A: 3, B: 3, C: 1 };
-  const put = (iso, k) => { if (!rec[iso] || rank[k] > rank[rec[iso]]) rec[iso] = k; };
-  for (const f of state.formLogs || []) {
-    if (!f.date) continue;
-    if (f.lift === 'squat') put(f.date, 'A');
-    else if (f.lift === 'bench' || f.lift === 'deadlift') put(f.date, 'B');
-    else if (f.lift === 'ohp') put(f.date, 'C'); // OHP만 기록한 날 = C (A날은 스쿼트 기록이 있으니 A로 덮어씀)
-  }
-  for (const k of Object.keys(state.done || {})) {
-    const m = /^(\d{4}-\d{2}-\d{2})-lift-(squat|bench|deadlift)$/.exec(k);
-    if (m && state.done[k]) put(m[1], m[2] === 'squat' ? 'A' : 'B');
-  }
-  for (const [iso, k] of Object.entries(state.coach?.history || {})) if (k === '-' || BY_KEY[k]) rec[iso] = k;
-  return rec;
-}
-
-/** fromIso~toIso 날짜별 웨이트 세션. today 기준으로 지난 날은 기록, 오늘부터는 순서대로 */
-export function scheduleRange(settings, state = {}, fromIso, toIso, todayIso = isoOf(new Date())) {
-  const cs = state.coach || {};
-  const plan = cs.plan || {};
-  const rec = liftRecords(state);
-  const done = (k) => ({ ...BY_KEY[k], done: true });
-  const out = {};
-  // 순서를 이어갈 기준: 최근 5주 안의 첫 기록 (없으면 오늘부터 달력식 로테이션으로 시작)
-  const lookback = [settings.startDate, addDaysIso(todayIso, -35)].sort()[1];
-  const first = Object.keys(rec).filter((d) => d >= lookback && d <= todayIso && BY_KEY[rec[d]]).sort()[0];
-  const walkFrom = first || (todayIso > settings.startDate ? todayIso : settings.startDate);
-  for (let d = fromIso; d <= toIso && d < walkFrom; d = addDaysIso(d, 1)) out[d] = BY_KEY[rec[d]] && rec[d] !== 'D' ? done(rec[d]) : BY_KEY[calendarKey(settings, d, cs)];
-  if (toIso < walkFrom) return out;
-  // 대기열: 앞으로 할 세션 순서. 다른 세션을 먼저 하면 그 세션만 빠지고 나머지 순서는 유지
-  let q = [];
-  const fill = () => { while (q.length < 8) q.push(SUCC[q[q.length - 1]]); };
-  const startAt = (k) => { q = [k]; fill(); };
-  // 한 세션(기록이든 직접 고른 것이든) 다음 날은 항상 그 세션의 다음 순서 (B→휴식→A→C→B)
-  const take = (k) => startAt(SUCC[k]);
-  if (first) startAt(SUCC[rec[first]]); else startAt(calendarKey(settings, walkFrom, cs));
-  for (let d = walkFrom; d <= toIso; d = addDaysIso(d, 1)) {
-    let r;
-    const k = rec[d];
-    const p = d >= todayIso ? plan[d] : null;
-    if (BY_KEY[k] && !(d === first)) { take(k); r = done(k); }
-    else if (d === first) r = done(k);
-    else if (d < todayIso) {
-      // 기록 없는 지난 날: 휴식 차례면 쉰 것, 운동 차례면 못 한 것 (그 세션은 다음 날로)
-      if (q[0] === 'D') { q.shift(); fill(); r = BY_KEY.D; } else r = { ...MISSED, due: q[0] };
-    } else if (p === 'R') {
-      if (q[0] === 'D') { q.shift(); fill(); r = BY_KEY.D; } else r = EXTRA_REST;
-    } else if (BY_KEY[p]) {
-      const natural = q[0];
-      take(p);
-      r = p === natural ? BY_KEY[p] : { ...BY_KEY[p], moved: true };
-    } else { r = BY_KEY[q.shift()]; fill(); }
-    if (d >= fromIso) out[d] = r;
-  }
-  return out;
-}
-
-export function rotationAt(settings, date, state = {}, todayIso) {
-  const iso = isoOf(date);
-  return scheduleRange(settings, state, iso, iso, todayIso)[iso];
-}
-
-/** 두 날(오늘 이후)의 세션 맞바꾸기 → 새 plan. 사이 날들은 지금 보이는 대로 고정해서 순서가 꼬이지 않게 */
-export function swapSessions(settings, state, isoA, isoB, todayIso = isoOf(new Date())) {
-  const [a, b] = [isoA, isoB].sort();
-  const after = addDaysIso(b, 1);
-  const sched = scheduleRange(settings, state, a, after, todayIso);
-  const fix = (r) => (r.key === 'R' ? 'R' : r.key === 'S' ? 'D' : r.key);
-  const plan = { ...(state.coach?.plan || {}) };
-  // 두 날 사이와 바로 다음 날까지 지금 보이는 대로 고정 → 두 날만 바뀌고 이후 순서는 그대로
-  for (let d = a; d <= after; d = addDaysIso(d, 1)) plan[d] = fix(sched[d]);
-  [plan[a], plan[b]] = [plan[b], plan[a]];
-  // 고정할 필요 없는 날(덮어쓰기 없이도 같은 세션)은 정리
-  for (let d = after; d >= a; d = addDaysIso(d, -1)) {
-    const trial = { ...plan };
-    delete trial[d];
-    const st = scheduleRange(settings, { ...state, coach: { ...(state.coach || {}), plan: trial } }, a, addDaysIso(after, 7), todayIso);
-    const cur = scheduleRange(settings, { ...state, coach: { ...(state.coach || {}), plan } }, a, addDaysIso(after, 7), todayIso);
-    if (Object.keys(cur).every((x) => cur[x].key === st[x].key)) delete plan[d];
-  }
-  return plan;
-}
-
-function buildRun(kind, km, wave, pc) {
-  const pr = (r) => `${fmtPace(r[0])}~${fmtPace(r[1])}/km`;
-  if (kind === 'easy') return { title: '이지 런', km, detail: `${km}km 편하게 (대화 가능한 강도, 심박 Z2)`, pace: pr(pc.easy), runType: 'easy' };
-  if (kind === 'long') return { title: '롱 런', km, detail: `${km}km 꾸준히, 마지막 2km는 살짝 빠르게 가능`, pace: pr(pc.long), runType: 'long' };
-  const main = Math.max(2, Math.round((km - 3.5) * 2) / 2);
-  switch (wave.quality) {
-    case 'tempo':
-      return { title: '템포 런', km, detail: `워밍업 2km → 역치 페이스 ${main}km → 쿨다운 1.5km`, pace: `역치 ${fmtPace(pc.threshold)}/km`, runType: 'tempo' };
-    case 'interval': {
-      const n = Math.min(6, Math.max(3, Math.round(main)));
-      return { title: '인터벌', km, detail: `워밍업 2km → 1km × ${n}회 (휴식 2분 조깅) → 쿨다운 1.5km`, pace: `인터벌 ${fmtPace(pc.interval)}/km`, runType: 'interval' };
-    }
-    case 'cruise': {
-      const n = Math.min(4, Math.max(2, Math.round(main / 2)));
-      return { title: '크루즈 인터벌', km, detail: `워밍업 2km → 2km × ${n}회 (휴식 1분) → 쿨다운 1.5km`, pace: `역치 ${fmtPace(pc.threshold)}/km`, runType: 'tempo' };
-    }
-    default:
-      return { title: '이지 + 스트라이드', km, detail: `${km}km 이지 런 후 20초 스트라이드 6회`, pace: pr(pc.easy), runType: 'easy' };
-  }
-}
-
-// 러닝 배치 규칙 (실제 웨이트 로테이션 기준: 미루기·당기기로 하체 날이 바뀌면 러닝도 다시 배치, 미룬 날은 휴식일로 취급)
-//  하체 날 = A(스쿼트)·B(데드리프트). 고강도(품질·롱) 런은 하체 날 당일 금지, 하체 전날은 크게 감점(다음 날 스쿼트·데드 저하),
-//  하체 다음 날은 살짝 감점(근육통). 이지 런은 어디든 가능하되 휴식·상체 날 우선
-const LEG = (k) => k === 'A' || k === 'B';
-const PREF = {
-  // 품질 런(템포·인터벌): 하체 전날 금지. 상체·휴식 날 우선, 없으면 하체 날 저녁(웨이트 6시간 뒤)
-  quality: (r, wk, prev, next) => (LEG(next) ? 0 : { C: 3, D: 3 }[r] ? 3 - (LEG(prev) ? 0.5 : 0) : LEG(r) ? 2 : 0),
-  // 롱 런: 하체 날·하체 전날은 금지 (0점 = 배치 안 함)
-  // 롱 런: 하체 날 금지. 휴식일은 다음 날이 하체여도 허용 (B → 휴식 → A → C 순서에선 휴식일이 늘 스쿼트 전날), C날은 다음 날이 하체가 아닐 때만
-  long: (r, wk, prev, next) => (r === 'D' ? 3 - (LEG(next) ? 0.5 : 0) : r === 'C' && !LEG(next) ? 3 : 0) + (r === 'D' || (r === 'C' && !LEG(next)) ? (wk ? 1.5 : 0) - (LEG(prev) ? 0.5 : 0) : 0),
-  easy: (r, wk, prev, next) => ({ D: 4, C: 3, A: 2, B: 1 }[r] || 0) - (LEG(next) ? 0.5 : 0),
-};
-const runKeyOf = (rot) => (rot.skipped ? 'D' : rot.key);
-
-function placeRuns(days, kinds) {
-  const used = new Set();
-  const placed = [];
-  for (const kind of kinds) {
-    let best = -1;
-    let bestScore = 0;
-    days.forEach((d, i) => {
-      if (used.has(i)) return;
-      let s = PREF[kind](d.runKey, d.date.getDay() === 0 || d.date.getDay() === 6, d.prevKey, d.nextKey);
-      // 품질 런 다음 날 롱 런, 롱 런 다음 날 품질 런 피하기
-      if (kind !== 'easy' && placed.some((p) => p.kind !== 'easy' && Math.abs(p.i - i) === 1)) s -= 1.5;
-      if (s > bestScore) { bestScore = s; best = i; }
-    });
-    if (best >= 0) { used.add(best); placed.push({ kind, i: best }); }
-    // 롱·품질 런을 둘 날이 없으면 (남은 상체·휴식 날이 전부 하체 전날) 이지 런으로 대체 (품질은 스트라이드 추가)
-    else if (kind === 'long' || kind === 'quality') {
-      days.forEach((d, i) => { if (used.has(i)) return; const sc = PREF.easy(d.runKey, false, d.prevKey, d.nextKey); if (sc > bestScore) { bestScore = sc; best = i; } });
-      if (best >= 0) { used.add(best); placed.push({ kind: 'easy', i: best, was: kind }); }
-    }
-  }
-  return placed;
-}
-
-const isoOf = (d) => {
+// ───────── 날짜 ─────────
+export const isoOf = (d) => {
   const x = new Date(d);
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 };
+export const addDays = (iso, k) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + k); return isoOf(d); };
+export const dayDiff = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000);
+export const dowOf = (iso) => '일월화수목금토'[new Date(iso + 'T12:00:00').getDay()];
 
-// 코칭 처방 → 화면 항목
-function rxItems(rx) {
+// ───────── 프로그램 상태 ─────────
+// state.coach.prog = { start, rests: { n: 일수 }, base: { squat: kg… }, baseAt: { squat: 날짜 } } — 사용자가 바꾼 것만 저장
+// (기본값을 저장하지 않아야 다른 기기를 열었을 때 이미 넣은 휴식을 덮어쓰지 않음)
+// 기본: 2026-12-30은 휴식, 12-31부터 1일차
+const DEFAULT = { start: '2026-12-30', rests: { 0: 1 } };
+export function progOf(state) {
+  const p = state.coach?.prog || {};
+  const late = (state.settings?.startDate || '') > DEFAULT.start; // 그 뒤에 처음 설치한 경우
+  const start = p.start || (late ? state.settings.startDate : DEFAULT.start);
+  const rests = p.rests || (p.start || late ? {} : DEFAULT.rests);
+  const base = {};
+  const auto = {};
+  for (const l of LIFT_KEYS) {
+    if (Number(p.base?.[l]) > 0) base[l] = Number(p.base[l]);
+    else {
+      // 시작일 전까지의 기록으로 추정한 1RM. 기록이 3세션보다 적으면 설정의 처방 보정(±kg)을 더함
+      const e = liftE1rm(l, state.formLogs || [], state.settings, start).e1rm;
+      const adj = recentCount(l, state.formLogs || [], start) < 3 ? Number(state.settings[l + 'AdjKg']) || 0 : 0;
+      base[l] = roundTo(e + adj, 2.5);
+      auto[l] = true;
+    }
+  }
+  return { start, rests, base, auto, baseAt: p.baseAt || {} };
+}
+
+const restsUpTo = (p, n) => Object.entries(p.rests).reduce((a, [k, v]) => a + (Number(k) <= n ? v : 0), 0);
+/** n번째 세션(0~83)의 날짜 */
+export const dateOf = (p, n) => addDays(p.start, n + restsUpTo(p, n));
+/** 날짜 → { n } 또는 { n, rest: true }(n번째 세션 앞에 넣은 휴식). 프로그램 밖이면 null */
+export function slotAt(p, iso) {
+  for (let n = 0; n < DAYS; n++) {
+    const d = dateOf(p, n);
+    if (d === iso) return { n };
+    if (iso < d) return iso >= addDays(d, -(p.rests[n] || 0)) ? { n, rest: true } : null;
+  }
+  return null;
+}
+/** n번째 세션 앞 휴식을 k일 더하거나 뺀 새 rests */
+export function withRest(p, n, k) {
+  const r = { ...p.rests };
+  const v = Math.max(0, Math.min(60, (r[n] || 0) + k));
+  if (v) r[n] = v; else delete r[n];
+  return r;
+}
+
+/** 그날 웨이트를 했는지 (세트 기록·완료 체크) */
+export const didLift = (state, iso) => (state.formLogs || []).some((f) => f.date === iso)
+  || Object.keys(state.done || {}).some((k) => state.done[k] && k.startsWith(iso + '-') && /-(lift|hyp)-/.test(k));
+/** 마지막으로 웨이트를 한 날 (오늘까지) */
+export function lastDone(state, today) {
+  const ds = [...(state.formLogs || []).map((f) => f.date), ...Object.keys(state.done || {}).filter((k) => state.done[k] && /-(lift|hyp)-/.test(k)).map((k) => k.slice(0, 10))].filter((d) => d && d <= today);
+  return ds.sort().at(-1) || '';
+}
+/** 기록 없이 지나간 세션: 마지막으로 한 날 뒤 첫 세션 n과, 오늘로 옮기려면 넣어야 할 휴식 일수. 없으면 null */
+export function missedSince(state, today) {
+  const p = progOf(state);
+  if (!slotAt(p, today)) return null;
+  const last = lastDone(state, today);
+  for (let n = 0; n < DAYS; n++) {
+    const d = dateOf(p, n);
+    if (d >= today) return null;
+    if (d > last && n % 7 !== 6 && lifts(n)) return { n, date: d, days: dayDiff(d, today) };
+  }
+  return null;
+}
+/** 놓친 세션이 오늘 오도록 휴식을 넣은 rests. 그사이 이미 지나간 휴식은 다시 나오지 않게 지움 */
+export function shiftToToday(state, today) {
+  const m = missedSince(state, today);
+  const p = progOf(state);
+  if (!m) return p.rests;
+  const r = Object.fromEntries(Object.entries(p.rests).filter(([k]) => Number(k) <= m.n || addDays(dateOf(p, Number(k)), -1) >= today));
+  return withRest({ rests: r }, m.n, m.days);
+}
+const lifts = (n) => (n < 77 ? n % 7 !== 6 : [77, 79, 82].includes(n));
+
+// ───────── 처방 표: [세트, 반복, 기준 1RM 비율] · 1~11주 ─────────
+const MAIN = {
+  squat: [[4, 6, 0.73], [4, 6, 0.755], [4, 6, 0.775], [2, 5, 0.7], [4, 4, 0.8], [4, 4, 0.825], [4, 3, 0.855], [2, 3, 0.77], [3, 3, 0.87], [3, 2, 0.9], [2, 2, 0.82]],
+  bench: [[4, 5, 0.76], [4, 5, 0.78], [4, 5, 0.8], [2, 5, 0.72], [5, 3, 0.83], [5, 3, 0.85], [5, 3, 0.865], [2, 3, 0.78], [4, 2, 0.89], [4, 2, 0.905], [3, 2, 0.85]],
+  deadlift: [[4, 3, 0.77], [4, 3, 0.795], [4, 3, 0.82], [2, 3, 0.73], [4, 3, 0.835], [4, 2, 0.87], [4, 2, 0.885], [2, 2, 0.77], [3, 2, 0.895], [2, 2, 0.88], [1, 2, 0.8]],
+  ohp: [[4, 5, 0.76], [4, 5, 0.78], [4, 5, 0.8], [2, 3, 0.75], [4, 3, 0.83], [4, 3, 0.85], [4, 3, 0.865], [2, 3, 0.78], [3, 2, 0.89], [3, 2, 0.905], [2, 2, 0.82]],
+  pauseSquat: [[3, 5, 0.62], [3, 5, 0.64], [3, 5, 0.66], [2, 5, 0.58], [3, 4, 0.68], [3, 4, 0.7], [3, 4, 0.72], [2, 4, 0.6], [2, 3, 0.74], [2, 3, 0.76]],
+  benchVol: [[3, 8, 0.65], [3, 8, 0.67], [3, 8, 0.69], [2, 8, 0.62], [3, 6, 0.72], [3, 6, 0.74], [3, 6, 0.76], [2, 6, 0.66], [3, 5, 0.77], [3, 5, 0.79]],
+  ohpVol: [[3, 6, 0.75], [3, 6, 0.765], [3, 6, 0.78], [2, 4, 0.75], [3, 5, 0.79], [3, 5, 0.805], [3, 5, 0.82], [2, 4, 0.75], [3, 4, 0.83], [2, 4, 0.84], [2, 3, 0.75]],
+};
+// 본세트 전 무거운 싱글 (주차: 비율)
+const SINGLE = {
+  squat: { 5: 0.88, 6: 0.9, 7: 0.92, 9: 0.92, 10: 0.95 },
+  bench: { 5: 0.88, 6: 0.9, 7: 0.92, 9: 0.92, 10: 0.95 },
+  deadlift: { 7: 0.92, 10: 0.95, 11: 0.9 },
+  ohp: { 7: 0.92, 9: 0.92, 10: 0.95 },
+};
+const LIFT_OF = { pauseSquat: 'squat', benchVol: 'bench', ohpVol: 'ohp' };
+export const isLight = (w) => w === 4 || w === 8 || w === 11;
+export const PHASES = [
+  { from: 1, to: 3, name: '기반', text: '반복과 세트를 쌓아 근육과 동작을 만듭니다.' },
+  { from: 4, to: 4, name: '회복 주', text: '무게는 조금만 내리고 세트를 절반으로 줄입니다.' },
+  { from: 5, to: 7, name: '강화', text: '반복을 줄이고 무게를 올립니다. 본세트 전에 무거운 싱글로 그날 상태를 봅니다.' },
+  { from: 8, to: 8, name: '회복 주', text: '무거운 구간에 들어가기 전에 피로를 뺍니다.' },
+  { from: 9, to: 10, name: '피크', text: '보조 운동을 줄이고 90% 안팎에 익숙해집니다.' },
+  { from: 11, to: 11, name: '감량기', text: '무거운 싱글만 남기고 전체 세트를 절반 정도로 줄입니다.' },
+  { from: 12, to: 12, name: '측정', text: '가볍게 풀고 6일차에 1RM을 잽니다.' },
+];
+export const phaseOf = (w) => PHASES.find((x) => w >= x.from && w <= x.to);
+/** 주차별 스쿼트 최고 강도 (주차 막대용) */
+export const peakOf = (w) => (w === 12 ? 1 : Math.max(MAIN.squat[w - 1][2], SINGLE.squat[w] || 0, w === 11 ? 0.9 : 0));
+
+/** 반복·비율 → RPE (0.5 단위, 5 이하는 5) */
+export function rpeOf(reps, pct) {
+  let best = 5;
+  for (let r = 5; r <= 10; r += 0.5) if (Math.abs(pctOf(reps, r) - pct) < Math.abs(pctOf(reps, best) - pct)) best = r;
+  return best;
+}
+
+// 무게 단위 반올림 때문에 생기는 역행 방지 (모든 표 공통, 회복·감량 주 제외):
+//  어떤 주도 앞 주보다 가볍지 않고, 반복이 줄면 반드시 한 단위 이상 무겁게 (70×3 다음에 70×2가 나오지 않게)
+function loadOf(key, w, base, step, min = 0) {
+  const t = MAIN[key];
+  const rnd = (p) => Math.max(20, min, roundTo(base * p, step));
+  if (isLight(w)) return rnd(t[w - 1][2]);
+  let kg = 0;
+  let reps = 0;
+  for (let i = 1; i <= w; i++) {
+    if (isLight(i)) continue;
+    const [, r, p] = t[i - 1];
+    kg = Math.max(rnd(p), kg + (reps && r < reps ? step : 0));
+    reps = r;
+  }
+  return kg;
+}
+// 싱글은 그 주 본세트보다 무겁고, 앞 주 싱글보다 가볍지 않게
+function singleOf(lift, w, base, step, min) {
+  if (!SINGLE[lift][w]) return null;
+  let kg = 0;
+  for (let i = 1; i <= w; i++) {
+    if (!SINGLE[lift][i] || (isLight(i) && i !== w)) continue;
+    const v = Math.max(roundTo(base * SINGLE[lift][i], step), loadOf(lift, i, base, step, min) + step);
+    kg = isLight(i) ? v : Math.max(kg, v);
+  }
+  return kg;
+}
+
+// ───────── 러닝: 시간 기준 ─────────
+// 롱 런은 최근 30일 최장 러닝보다 10% 넘게 길어지지 않음. 지난 기록이 있으면 실제 기록, 앞으로는 계획대로 뛴다고 보고 계산
+export function longRun(state, p, w, today) {
+  const min = (r) => Math.floor(parseTime(r.duration) / 60);
+  let planned = 0;
+  for (let i = 1; i <= Math.min(w, 11); i++) {
+    const from = dateOf(p, (i - 1) * 7);
+    const lo = addDays(from, -30);
+    const logged = Math.max(0, ...(state.runLogs || []).filter((r) => r.date >= lo && r.date < from && r.date <= today).map(min).filter(Number.isFinite));
+    // 앞 주가 아직 안 끝났으면 계획값도 인정
+    const mx = Math.min(90, Math.max(logged, from > today ? planned : 0, 10));
+    const L = i === 4 || i === 8 ? Math.round(mx * 0.7) : i === 11 ? Math.round(mx * 0.6) : i === 1 ? mx : Math.min(90, Math.max(mx, Math.floor(mx * 1.1)));
+    if (i === w) return { min: L, max: Math.max(mx, L) };
+    planned = Math.max(planned, L);
+  }
+  return { min: 10, max: 10 };
+}
+
+function runItem(kind, w, L, ctx) {
+  const easy = Math.max(8, Math.round(L.min * 0.7));
+  const mx = Number(ctx.settings.hrMax) || 190;
+  const rs = Number(ctx.settings.hrRest) || 60;
+  const hr = `심박 ${Math.round(rs + 0.6 * (mx - rs))}~${Math.round(rs + 0.7 * (mx - rs))}`;
+  const pc = ctx.stats?.paces || paces(ctx.stats?.fiveKSec || ctx.settings.fiveK);
+  const pr = (r) => `${fmtPace(r[0])}~${fmtPace(r[1])}/km`;
+  const calm = '말할 수 있는 강도. 숨이 차면 1분 걷고 다시';
+  if (kind === 'long') return { type: 'run', runType: 'long', title: '롱 런', min: L.min, head: `${L.min}분`, detail: `${calm}. 앞뒤로 10분씩 걷기`, pace: `${hr} · ${pr(pc.long)}` };
+  if (kind === 'easy') return { type: 'run', runType: 'easy', title: '이지 런', min: easy, head: `${easy}분`, detail: calm, pace: `${hr} · ${pr(pc.easy)}` };
+  if (w <= 3 || isLight(w)) return { type: 'run', runType: 'easy', title: '이지 런 + 짧은 질주', min: easy, head: `${easy}분`, detail: `안에 20초 가볍게 빨리 × ${isLight(w) ? 4 : w + 3}, 사이는 완전히 회복`, pace: `${hr} · ${pr(pc.easy)}` };
+  const total = `준비·정리 조깅까지 뛰는 시간 ${L.max}분 이내`;
+  if (w <= 7) {
+    const m = Math.max(2, Math.round((L.max * [0.4, 0.45, 0.5][w - 5]) / 3));
+    return { type: 'run', runType: 'tempo', title: '역치 런', min: L.max, head: `${m}분 × 3`, detail: `사이 2분 걷기. 한두 마디만 말할 수 있는 강도. ${total}`, pace: `${fmtPace(pc.threshold)}/km` };
+  }
+  return { type: 'run', runType: 'interval', title: '인터벌', min: L.max, head: `2분 × ${Math.max(3, Math.round((L.max * 0.35) / 2))}`, detail: `사이 2분 걷기. RPE 8. ${total}`, pace: `${fmtPace(pc.interval)}/km` };
+}
+
+// ───────── 하루 처방 ─────────
+const TITLES = ['스쿼트', '벤치프레스', 'OHP 무겁게', '데드리프트', '벤치 볼륨 + 등·팔', 'OHP 볼륨 + 롱 런', '완전 휴식'];
+const TEST_TITLES = ['가볍게 풀기', '회복 러닝', '벤치 + OHP 가볍게', '휴식', '휴식', '1RM 측정', '휴식'];
+export const titleOf = (n) => (n >= 77 ? TEST_TITLES : TITLES)[n % 7];
+const ACC = {
+  0: [['루마니안 데드리프트', 3, '6~8'], ['레그 컬', 3, '10~12'], ['카프 레이즈', 3, '10~15'], ['팔로프 프레스', 2, '12']],
+  1: [['중량 풀업 / 랫풀다운', 4, '6~8'], ['케이블 로우', 3, '8~10'], ['사이드 레터럴 레이즈', 2, '12~20']],
+  3: [['불가리안 스플릿 스쿼트', 3, '8~10'], ['행잉 레그 레이즈', 3, '8~15']],
+  4: [['가슴 받친 로우', 4, '8~10'], ['바벨 컬', 3, '8~12'], ['오버헤드 트라이셉스', 2, '10~12'], ['페이스 풀', 2, '15~20']],
+};
+export const attempts = (base, step = 2.5) => [0.91, 0.97, 1.02].map((p) => roundTo(base * p, step));
+
+/** n번째 세션의 처방 */
+export function planDay(state, n, { stats = null, today = isoOf(new Date()) } = {}) {
+  const p = progOf(state);
+  const w = Math.floor(n / 7) + 1;
+  const k = n % 7;
+  const date = dateOf(p, n);
+  const { settings } = state;
+  const step = plateStep(settings);
   const items = [];
-  let detail = '';
-  if (rx.single) detail += `싱글 1회 @ ${rx.single.kg}kg (RPE ${rx.single.rpe}) → `;
-  detail += `탑세트 ${rx.reps}회 @ ${rx.kg}kg (RPE ${rx.rpe})`;
-  if (rx.backoff?.sets) detail += ` → 백오프 ${rx.backoff.sets}×${rx.backoff.reps} @ ${rx.backoff.kg}kg`;
-  items.push({
-    type: 'lift', lift: rx.lift, kind: 'heavy', title: rx.lift === 'ohp' && rx.name === LIFT_KO.ohp ? `${rx.name} (스트렝스 날)` : rx.name, detail,
-    kg: rx.kg, reps: rx.reps, rpe: rx.rpe, sets: 1 + (rx.backoff?.sets || 0),
-    e1rm: Math.round(rx.e1rm), note: rx.cues.join(' / '), reasons: rx.reasons,
-  });
-  if (rx.variation) {
-    const v = rx.variation;
-    items.push({
-      type: 'lift', lift: rx.lift, kind: 'variation', variation: true, title: v.name,
-      detail: `${v.sets}×${v.reps}${v.kg ? ` @ ${v.kg}kg` : ''}`, kg: v.kg, reps: v.reps, rpe: 7,
-      note: `약점 보완: ${v.why}`, reasons: [],
-    });
+  // 컨디션은 그날 것만 반영
+  const checkin = state.checkins?.[date] || garminCheckin(state.garmin?.data?.daily?.[date]);
+  const ready = readinessOf(checkin);
+  const low = ready == null || isLight(w) ? 0 : ready <= 2 ? 2 : ready < 3 ? 1 : 0;
+  const lift = (key, kind, title, spec) => {
+    const l = LIFT_OF[key] || key;
+    const min = l === 'ohp' ? Number(settings.ohpMinKg) || 0 : 0;
+    const base = p.base[l];
+    let [sets, reps] = spec || MAIN[key][w - 1];
+    let kg = spec ? Math.max(20, min, roundTo(base * spec[2], step)) : loadOf(key, w, base, step, min);
+    let single = kind === 'heavy' && !spec ? singleOf(l, w, base, step, min) : null;
+    if (l === 'squat' && w === 11) single = null;
+    const notes = [];
+    let name = title || LIFT_KO[l];
+    if (low) {
+      sets = Math.max(1, sets - 1);
+      if (low === 2) { kg = Math.max(20, min, roundTo(kg * 0.95, step)); single = null; }
+      notes.push(`오늘 컨디션 ${ready.toFixed(1)}/5 → ${low === 2 ? '무게 5%↓, ' : ''}1세트↓`);
+    }
+    const swap = painSwapOf(l, state.formLogs || [], checkin, date);
+    if (swap) { name = swap.name; kg = Math.max(20, roundTo(kg * 0.8, step)); single = null; notes.push(`${swap.why} → 대체 운동, 무게 20%↓`); }
+    const it = { type: 'lift', lift: l, kind, title: name, sets, reps, kg, rpe: rpeOf(reps, kg / base), pct: kg / base, single: single ? { kg: single, rpe: rpeOf(1, single / base) } : null, notes, cues: [] };
+    if (key === 'pauseSquat' || key === 'benchVol' || swap) it.variation = true;
+    if (kind === 'heavy') {
+      const t = techniqueOf(l, state.formLogs || [], date);
+      if (t) { it.cues = [t.cue]; it.extra = t.acc; }
+      if (w === 3) notes.push('마지막 세트는 RPE 9까지 반복');
+    }
+    items.push(it);
+    return it;
+  };
+  const acc = () => {
+    const f = (s) => (w === 4 || w === 8 ? Math.ceil(s / 2) : w === 11 ? 1 : w >= 9 ? Math.max(1, s - 1) : s);
+    const list = ACC[k].map(([name, s, r]) => ({ name, sets: f(s), reps: r }));
+    // 지난 세트에서 잡힌 자세 결함용 보조 1개만 (전체 양을 늘리지 않게)
+    const x = items.find((i) => i.extra?.length)?.extra[0];
+    items.push({ type: 'hyp', title: '보조 운동', list, extra: x || null });
+  };
+  const light = () => lift('ohp', 'light', 'OHP 가볍고 빠르게', [isLight(w) ? 1 : 2, 3, 0.75]);
+
+  if (w === 12) {
+    if (k === 0) { lift('squat', 'light', '', [2, 2, 0.72]); lift('bench', 'light', '', [2, 2, 0.75]); lift('deadlift', 'light', '', [1, 2, 0.65]); }
+    if (k === 1) items.push({ type: 'run', runType: 'easy', title: '이지 런', min: 15, head: '15분', detail: '또는 걷기 30분', pace: '' });
+    if (k === 2) { lift('bench', 'light', '', [3, 1, 0.75]); lift('ohp', 'light', '', [2, 2, 0.75]); }
+    if (k === 5) {
+      for (const l of ['squat', 'bench', 'deadlift']) {
+        const a = attempts(p.base[l], step);
+        items.push({ type: 'lift', lift: l, kind: 'heavy', test: true, title: `${LIFT_KO[l]} 측정`, attempts: a, kg: a[1], reps: 1, sets: 3, rpe: 9, single: null, notes: [], cues: [] });
+      }
+    }
+  } else {
+    const L = longRun(state, p, w, today);
+    const ctx = { settings, stats };
+    const run = (kind) => items.push(runItem(kind, w, L, ctx));
+    if (k === 0) { lift('squat', 'heavy'); acc(); }
+    if (k === 1) { lift('bench', 'heavy'); light(); acc(); run('quality'); }
+    if (k === 2) { lift('ohp', 'heavy'); run('easy'); }
+    if (k === 3) {
+      if (w === 11) lift('squat', 'light', '스쿼트 싱글 (데드 전에)', [1, 1, 0.9]);
+      lift('deadlift', 'heavy');
+      if (w < 11) lift('pauseSquat', 'volume', '멈춤 스쿼트 (하단 2초)');
+      acc();
+    }
+    if (k === 4) {
+      if (w < 11) lift('benchVol', 'volume', '벤치 볼륨 (가슴 1초 멈춤)');
+      else { lift('bench', 'light', '벤치 싱글', [1, 1, 0.9]); lift('bench', 'light', '벤치 백오프', [2, 2, 0.8]); }
+      light(); acc(); run('easy');
+    }
+    if (k === 5) { lift('ohpVol', 'volume', 'OHP 볼륨'); run('long'); }
   }
-  return items;
+  return { n, week: w, dayNo: k + 1, date, name: dowOf(date), title: titleOf(n), items, rest: items.length === 0, phase: phaseOf(w) };
 }
 
-/**
- * @param settings 앱 설정
- * @param weekIdx 시작일 기준 주차 (0부터)
- * @param stats run-analysis.runStats() 결과 (가민 기록 기반, 없으면 설정값 사용)
- * @param coach { state, runAcwr, hardRunOn(iso) } 코칭 엔진 컨텍스트 (없으면 고정 % 웨이브)
- */
-export function buildWeek(settings, weekIdx = 0, stats = null, coach = null) {
-  let wave = WAVE[weekIdx % 4];
-  let phase = null;
-  if (coach) {
-    phase = phaseAt(weekIdx, coach.state.coach || {});
-    const wi = Math.min(phase.wi, phase.runMul.length - 1);
-    wave = {
-      name: phase.forced ? '디로드 (피로 누적으로 자동 배치)' : `${phase.name} ${phase.wi + 1}주차`,
-      runMul: phase.runMul[wi], quality: phase.quality[Math.min(phase.wi, phase.quality.length - 1)],
-      deload: !!phase.deload, phase,
-    };
-  }
-  const cycle = Math.floor(weekIdx / 4);
-  const tmPct = (settings.tmPercent || 90) / 100;
-  const inc = { squat: 5, bench: 2.5, deadlift: 5, ohp: 1.25 };
-  const tm = {};
-  for (const l of Object.keys(inc)) tm[l] = Number(settings[l + '1rm'] || 0) * tmPct + inc[l] * cycle;
-
-  const fiveK = stats?.fiveKSec || settings.fiveK;
-  const pc = stats?.paces || paces(fiveK); // 심박 기반 페이스(복귀기)가 있으면 우선
-  const baseKm = stats?.baseKm || Number(settings.weeklyKm) || 20;
-  let weeklyKm = Math.round(baseKm * wave.runMul * 2) / 2;
-
-  const start = new Date(settings.startDate + 'T00:00:00');
-  const wkIso = (k) => { const d = new Date(start); d.setDate(start.getDate() + weekIdx * 7 + k); return isoOf(d); };
-  const sched = scheduleRange(settings, coach?.state || {}, wkIso(-1), wkIso(7), coach?.today);
-  const days = DAY_NAMES.map((_, i) => {
-    const date = new Date(start);
-    date.setDate(start.getDate() + weekIdx * 7 + i);
-    const name = DAY_NAMES[(date.getDay() + 6) % 7];
-    const rotation = sched[isoOf(date)];
-    const items = [];
-    const extraAcc = [];
-    if (coach) {
-      const iso = isoOf(date);
-      const prevDay = new Date(date);
-      prevDay.setDate(date.getDate() - 1);
-      // 직접 기록한 컨디션 우선, 없으면 가민 회복 지표(수면·레디니스·바디 배터리)로 자동 산출
-      const checkin = coach.state.checkins?.[iso] || garminCheckin(coach.state.garmin?.data?.daily?.[iso]);
-      const ctx = { state: coach.state, settings, phase, date: iso, checkin, hardRunYesterday: coach.hardRunOn?.(isoOf(prevDay)) };
-      for (const lift of rotation.lifts) {
-        const rx = prescribe(lift, ctx);
-        items.push(...rxItems(rx));
-        extraAcc.push(...rx.accessories);
-      }
-      for (const lift of rotation.secondary || []) {
-        const rx = prescribe(lift, { ...ctx, secondary: true });
-        if (rx) {
-          items.push({ type: 'lift', lift, kind: 'variation', variation: true, title: rx.name === LIFT_KO[lift] ? `${rx.name} (볼륨 날)` : `${rx.name} (${LIFT_KO[lift]} 볼륨 날)`, detail: `${rx.sets}×${rx.reps}${rx.kg ? ` @ ${rx.kg}kg` : ''}`, kg: rx.kg, reps: rx.reps, rpe: 7, note: rx.cues.concat(rx.reasons).join(' / '), reasons: [] });
-          extraAcc.push(...rx.accessories);
-        }
-      }
-    } else {
-      for (const lift of rotation.lifts) {
-        const h = wave.heavy;
-        const kg = roundTo((tm[lift] * h.pct) / 100, plateStep(settings));
-        let detail = `${h.sets}세트 × ${h.reps}회 @ ${kg}kg (TM ${h.pct}%)`;
-        if (wave.backoff) detail += ` + 백오프 1×${wave.backoff.reps} @ ${roundTo((tm[lift] * wave.backoff.pct) / 100, plateStep(settings))}kg`;
-        items.push({
-          type: 'lift', lift, kind: 'heavy',
-          title: LIFT_KO[lift], detail, kg, sets: h.sets, reps: h.reps,
-          note: wave.deload ? '디로드: 가볍게, 자세에 집중' : '탑세트 RPE 8 이하. 영상 촬영 후 자세 평가',
-        });
-      }
-    }
-    if (rotation.hyp.length || extraAcc.length) {
-      const f = coach ? accessoryScale(phase, coach.state.checkins?.[isoOf(date)] || garminCheckin(coach.state.garmin?.data?.daily?.[isoOf(date)]), coach.runAcwr) : (wave.deload ? 0.67 : 1);
-      const list = rotation.hyp.map(([n, sets, r]) => `${n} ${Math.max(1, Math.round(sets * f))}×${r}`);
-      const uniq = [...new Set(extraAcc)];
-      items.push({
-        type: 'hyp',
-        title: rotation.key === 'C' ? '등 + 팔 근비대' : '보조 근비대',
-        detail: [...uniq.map((a) => `★${a}`), ...list].join(' · '),
-        note: `세트당 RIR 1-2${uniq.length ? ' · ★ 약점 보완 운동 우선' : ''}${f < 0.95 ? ` · 볼륨 ${Math.round(f * 100)}%` : ''}`,
-      });
-    }
-    // 러닝은 실제 웨이트 로테이션(미루기·당기기 반영)에 맞춰 하체와 겹치지 않게 배치
-    const near = (k) => runKeyOf(sched[wkIso(i + k)]);
-    return { dayIdx: i, name, date, rotation, runKey: runKeyOf(rotation), prevKey: near(-1), nextKey: near(1), items };
-  });
-
-  // 러닝 횟수: 주간 거리에 따라 3~5회
-  // 러닝 복귀(최근 8주 러닝 4회 미만, 기록이 전혀 없으면 앱이 알려줄 때만): 처음 2주는 고강도 없이 이지 위주, 주간 거리도 낮게 시작
-  // 주 4회 이상 (거리 35km 이상이면 5회). 복귀 모드도 4회로 짧게 자주
-  const comeback = stats ? (stats.count ?? 0) < 4 : !!coach?.noRecentRuns;
-  if (comeback) weeklyKm = Math.min(weeklyKm, 14);
-  const n = weeklyKm < 35 ? 4 : 5;
-  // 롱 런이 먼저 날을 고름 (하체 전날 금지라 둘 곳이 가장 적음), 그다음 품질 런
-  const kinds = comeback ? ['long', 'easy', 'easy', 'easy'] : ['long', 'quality', ...Array(n - 2).fill('easy')];
-  const placed = placeRuns(days, kinds);
-  const totalW = placed.reduce((a, p) => a + RUN_WEIGHT[p.kind], 0);
-  const kmOf = {};
-  placed.forEach((p) => { kmOf[p.i] = Math.max(3, Math.round(((weeklyKm * RUN_WEIGHT[p.kind]) / totalW) * 2) / 2); });
-  // 롱 런은 최근 최장 거리 + 2km 이내로 제한하고 남는 거리는 이지 런에 분배
-  const longP = placed.find((p) => p.kind === 'long');
-  if (longP && stats?.longest) {
-    const cap = Math.max(6, Math.round((stats.longest + 2) * 2) / 2);
-    if (kmOf[longP.i] > cap) {
-      const extra = kmOf[longP.i] - cap;
-      kmOf[longP.i] = cap;
-      const easies = placed.filter((p) => p.kind === 'easy');
-      easies.forEach((p) => { kmOf[p.i] = Math.round((kmOf[p.i] + extra / easies.length) * 2) / 2; });
-    }
-  }
-  placed.forEach((p) => {
-    const run = buildRun(p.kind, kmOf[p.i], wave, pc);
-    // 4일 로테이션상 피할 수 없을 때: 하체 전날 롱 런은 빌드업 없이 완전 이지
-    if (p.kind === 'quality' && LEG(days[p.i].runKey)) Object.assign(run, { title: `${run.title} (저녁)`, detail: `${run.detail} · 웨이트 먼저, 6시간 이상 지나 저녁에 (힘든 날을 하루에 몰아 다음 날 회복)`, evening: true });
-    if (p.was === 'long') run.detail += ' (이번 주는 롱 런 둘 날이 모두 하체 날·하체 전날이라 이지로 대체)';
-    if (p.was === 'quality') Object.assign(run, { title: '이지 + 스트라이드', detail: `${kmOf[p.i]}km 이지 런 후 20초 스트라이드 4~6회 (이번 주는 템포·인터벌 둘 날이 하체 전날뿐이라 다리 부담 적게)` });
-    if (p.kind === 'long' && comeback) run.detail = `${kmOf[p.i]}km 이지 페이스 그대로 오래 (복귀기: 마지막 빌드업 없음)`;
-    // 이지·롱: 목표 심박 범위 표시 (페이스보다 심박 우선, 복귀기엔 넘으면 걷기 섞기)
-    if (p.kind !== 'quality') {
-      const mx = Number(settings.hrMax) || 190;
-      const rs = Number(settings.hrRest) || 60;
-      run.detail += ` · 심박 ${Math.round(rs + 0.6 * (mx - rs))}~${Math.round(rs + 0.7 * (mx - rs))}${comeback ? ' (넘으면 30초~1분 걷고 다시)' : ''}`;
-    }
-    days[p.i].items.push({ type: 'run', ...run });
-  });
-  days.forEach((d) => { d.rest = d.items.length === 0; });
-
-  return { weekIdx, wave, phase, cycle, tm, days, weeklyKm, comeback, fiveKSec: parseTime(fiveK), stats };
+/** 특정 날짜의 처방. 프로그램 밖이면 items가 빈 날 (outside) */
+export function sessionFor(state, iso, opts = {}) {
+  const p = progOf(state);
+  const s = slotAt(p, iso);
+  if (!s) return { date: iso, name: dowOf(iso), title: iso < p.start ? '프로그램 시작 전' : '12주 완료', items: [], rest: true, outside: iso < p.start ? 'before' : 'after' };
+  const w = Math.floor(s.n / 7) + 1;
+  if (s.rest) return { n: s.n, week: w, date: iso, name: dowOf(iso), title: '휴식', items: [], rest: true, inserted: true, phase: phaseOf(w) };
+  return planDay(state, s.n, opts);
 }
 
-// 특정 날짜의 처방
-export function sessionFor(settings, date, stats = null, coach = null) {
-  const w = weekIndex(settings.startDate, date);
-  const week = buildWeek(settings, w, stats, coach);
-  const i = Math.min(6, Math.max(0, daysBetween(settings.startDate, date) - w * 7));
-  return week.days[i];
+/** 한 주 (직접 넣은 휴식 포함) */
+export function weekPlan(state, w, opts = {}) {
+  const p = progOf(state);
+  const days = [];
+  for (let n = (w - 1) * 7; n < w * 7; n++) {
+    const d = dateOf(p, n);
+    for (let i = p.rests[n] || 0; i > 0; i--) days.push(sessionFor(state, addDays(d, -i), opts));
+    days.push(planDay(state, n, opts));
+  }
+  return { week: w, phase: phaseOf(w), days, from: days[0].date, to: days.at(-1).date, testDate: dateOf(p, 82), restDays: restsUpTo(p, DAYS), prog: p };
+}
+
+/** 기준 1RM 조정 제안: 프로그램 중 기록 2세션 이상의 추정 1RM이 기준과 2.5% 넘게 다르면 (한 번에 최대 5%) */
+export function baseSuggestions(state, today) {
+  const p = progOf(state);
+  const out = [];
+  for (const l of LIFT_KEYS) {
+    const since = p.baseAt[l] || p.start;
+    const by = {};
+    for (const f of state.formLogs || []) {
+      if (f.lift !== l || f.date < since || f.date > today || f.pain || f.variation || !(Number(f.rpe) >= 7)) continue;
+      const e = logE1rm(f);
+      if (e) by[f.date] = Math.max(by[f.date] || 0, e);
+    }
+    const v = Object.entries(by).sort(([a], [b]) => a.localeCompare(b)).slice(-3).map(([, e]) => e);
+    if (v.length < 2) continue;
+    const est = v.reduce((a, b) => a + b, 0) / v.length;
+    const r = est / p.base[l];
+    if (Math.abs(r - 1) < 0.025) continue;
+    const to = roundTo(p.base[l] * Math.min(1.05, Math.max(0.95, r)), 2.5);
+    if (to !== p.base[l]) out.push({ lift: l, from: p.base[l], to, est: Math.round(est), n: v.length });
+  }
+  return out;
 }

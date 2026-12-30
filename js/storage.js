@@ -35,13 +35,11 @@ export function defaultState() {
       benchAdjKg: 0,
       deadliftAdjKg: 0,
       ohpAdjKg: 0,
-      tmPercent: 90,
       minPlate: 1.25, // 가장 작은 원판 (한쪽, kg) → 무게 단위 = ×2
-      weeklyKm: 20, // 가민 기록이 없을 때만 사용
       fiveK: '25:00',
       hrMax: 190,
       hrRest: 60,
-      startDate: thisMonday(),
+      startDate: thisMonday(), // 처음 설치한 주. 프로그램 시작일은 coach.prog.start
       formPreset: 'balanced',
       formView: 'side',
       customThresholds: {},
@@ -50,7 +48,7 @@ export function defaultState() {
     runLogs: [],
     done: {},
     checkins: {},
-    coach: { deloadWeeks: [], deloadNotes: {} },
+    coach: {},
     garmin: {
       url: 'data/garmin.enc.json',
       passphrase: '',
