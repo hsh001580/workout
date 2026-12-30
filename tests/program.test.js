@@ -57,6 +57,26 @@ test('빠진 날: 기록 없는 첫 세션을 오늘로 옮기고, 이미 지난
   assert.equal(missedSince(mk(prog('2026-01-05')), '2026-12-30'), null); // 끝난 프로그램
 });
 
+test('완전 휴식 날에 운동하면 휴식이 다음 날로 밀림 (요일 무관), 기록을 지우면 원래대로', () => {
+  const L = (date) => ({ date, lift: 'ohp', weight: 60, reps: 6, rpe: 7 });
+  const s = mk({ ...prog('2027-01-04'), formLogs: ['04', '05', '06', '07', '08', '10'].map((d) => L(`2027-01-${d}`)) });
+  const at = (d) => sessionFor(s, `2027-01-${d}`, o);
+  assert.ok(at('10').inserted && /운동함/.test(at('10').title));
+  assert.equal(at('11').title, '완전 휴식');
+  assert.equal(at('12').title, '스쿼트');
+  s.formLogs.push(L('2027-01-11')); // 이틀 연속이면 한 번 더
+  assert.deepEqual([at('12').title, at('13').title], ['완전 휴식', '스쿼트']);
+  // 그 상태에서 휴식을 넣고 빼도 중복으로 밀리지 않음
+  s.coach.prog.rests = progOf(s).rests;
+  assert.equal(at('12').title, '완전 휴식');
+  s.coach.prog.rests = {};
+  s.formLogs = s.formLogs.slice(0, 5);
+  assert.deepEqual([at('10').title, at('11').title], ['완전 휴식', '스쿼트']);
+  // 앞에 휴식을 넣어도 완전 휴식까지 같이 밀림
+  s.coach.prog.rests = { 5: 1 };
+  assert.deepEqual([at('09').title, at('11').title, at('12').title], ['휴식', '완전 휴식', '스쿼트']);
+});
+
 test('프로그램 전체 점검: 무게가 역행하거나 반복만 줄어드는 주가 없음 (1RM 60~260, 원판 3종)', () => {
   const pick = { squat: [0, 'squat', 'heavy'], bench: [1, 'bench', 'heavy'], ohp: [2, 'ohp', 'heavy'], deadlift: [3, 'deadlift', 'heavy'], pause: [3, 'squat', 'volume'], benchVol: [4, 'bench', 'volume'], ohpVol: [5, 'ohp', 'volume'] };
   for (const minPlate of [0.5, 1.25, 2.5]) for (let b = 60; b <= 260; b += 5) {

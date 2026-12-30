@@ -296,7 +296,7 @@ function renderToday() {
     const a = attempts(expected(progOf(state), 'ohp', 12), plateStep(state.settings));
     main = `<p>12주를 마쳤습니다. 이틀 쉰 뒤 OHP도 재 보세요: <b>${a.join(' → ')}kg</b></p><p class="muted">새로 시작하면 그동안의 기록으로 기준 1RM을 다시 계산합니다.</p><button class="primary wide" id="restart">다음 12주 시작</button>`;
   } else if (s.outside === 'before') main = `<p>${md(progOf(state).start)}에 시작합니다. 시작일은 주간 화면 아래에서 바꿀 수 있습니다.</p>`;
-  else if (s.rest) main = `<p class="restmsg">${s.inserted ? '직접 넣은 휴식입니다. 순서는 그대로 하루 밀립니다.' : s.week === 12 ? '측정을 앞두고 쉽니다. 걷기 정도만 하세요.' : '다음 스쿼트를 위해 비웁니다. 가벼운 산책은 괜찮습니다.'}</p>`;
+  else if (s.rest) main = `<p class="restmsg">${s.inserted && touched ? '완전 휴식 날에 운동해서 휴식을 내일로 옮겼습니다. 뒤 일정도 하루씩 밀립니다.' : s.inserted ? '직접 넣은 휴식입니다. 순서는 그대로 하루 밀립니다.' : s.week === 12 ? '측정을 앞두고 쉽니다. 걷기 정도만 하세요.' : '다음 스쿼트를 위해 비웁니다. 가벼운 산책은 괜찮습니다.'}</p>`;
   else main = itemsHTML(s);
 
   $('#tab-today').innerHTML = `

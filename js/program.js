@@ -70,7 +70,7 @@ export function progOf(state) {
   const p = state.coach?.prog || {};
   const late = (state.settings?.startDate || '') > DEFAULT.start; // 그 뒤에 처음 설치한 경우
   const start = p.start || (late ? state.settings.startDate : DEFAULT.start);
-  const rests = p.rests || (p.start || late ? {} : DEFAULT.rests);
+  const rests = keepFullRest(state, start, p.rests || (p.start || late ? {} : DEFAULT.rests));
   const p2 = { start, rests, base: {}, auto: {}, baseAt: p.baseAt || {}, sb: {}, last: {} };
   for (const l of LIFT_KEYS) {
     // 시작일 전까지의 기록으로 추정한 1RM. 주당 상승 상한은 쓰지 않음(실제로 든 무게보다 낮게 시작하게 됨).
@@ -89,6 +89,13 @@ export function progOf(state) {
     p2.last[l] = own && own < est ? null : last;
   }
   return p2;
+}
+/** 완전 휴식 날에 웨이트를 했으면(밀린 세션을 그날 한 경우) 그 휴식을 다음 날로 민 rests. 기록을 지우면 원래대로 돌아감 */
+function keepFullRest(state, start, rests) {
+  const p = { start, rests: { ...rests } };
+  const did = liftedDates(state);
+  for (let n = 6; n < 77; n += 7) while (did.has(dateOf(p, n))) p.rests = withRest(p, n, 1);
+  return p.rests;
 }
 // 12주 동안 기대하는 1RM 상승: 주당 0.6% (10주차까지). 표의 비율은 1주차 1RM 기준이고 RPE는 이 상승을 반영해 계산
 export const gainAt = (w) => 0.006 * (Math.min(10, Math.max(1, w)) - 1);
@@ -137,11 +144,11 @@ export function withRest(p, n, k) {
 }
 
 /** 그날 웨이트를 했는지 (세트 기록·완료 체크) */
-export const didLift = (state, iso) => (state.formLogs || []).some((f) => f.date === iso)
-  || Object.keys(state.done || {}).some((k) => state.done[k] && k.startsWith(iso + '-') && /-(lift|hyp)-/.test(k));
+export const didLift = (state, iso) => liftedDates(state).has(iso);
+const liftedDates = (state) => new Set([...(state.formLogs || []).map((f) => f.date), ...Object.keys(state.done || {}).filter((k) => state.done[k] && /-(lift|hyp)-/.test(k)).map((k) => k.slice(0, 10))]);
 /** 마지막으로 웨이트를 한 날 (오늘까지) */
 export function lastDone(state, today) {
-  const ds = [...(state.formLogs || []).map((f) => f.date), ...Object.keys(state.done || {}).filter((k) => state.done[k] && /-(lift|hyp)-/.test(k)).map((k) => k.slice(0, 10))].filter((d) => d && d <= today);
+  const ds = [...liftedDates(state)].filter((d) => d && d <= today);
   return ds.sort().at(-1) || '';
 }
 /** 기록 없이 지나간 세션: 마지막으로 한 날 뒤 첫 세션 n과, 오늘로 옮기려면 넣어야 할 휴식 일수. 없으면 null */
@@ -392,7 +399,7 @@ export function sessionFor(state, iso, opts = {}) {
   const s = slotAt(p, iso);
   if (!s) return { date: iso, name: dowOf(iso), title: iso < p.start ? '프로그램 시작 전' : '12주 완료', items: [], rest: true, outside: iso < p.start ? 'before' : 'after' };
   const w = Math.floor(s.n / 7) + 1;
-  if (s.rest) return { n: s.n, week: w, date: iso, name: dowOf(iso), title: '휴식', items: [], rest: true, inserted: true, phase: phaseOf(w) };
+  if (s.rest) return { n: s.n, week: w, date: iso, name: dowOf(iso), title: didLift(state, iso) ? '운동함 · 휴식은 다음 날로' : '휴식', items: [], rest: true, inserted: true, phase: phaseOf(w) };
   return planDay(state, s.n, opts);
 }
 
