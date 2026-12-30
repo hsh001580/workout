@@ -158,7 +158,7 @@ test('시작 무게: 시작 직전에 하던 무게에서 이어짐 (벤치 105�
   assert.ok(Math.abs(first(0).kg - 125) <= 2.5, `스쿼트 ${first(0).kg}`);
   assert.equal(first(2).kg, 70);
   assert.ok(Math.abs(first(3).kg - 160) <= 5, `데드 ${first(3).kg}`);
-  assert.ok(first(4).kg >= 105 * 0.85 && first(4).reps <= 5); // 볼륨 날
+  assert.ok(first(4).kg >= 105 * 0.8 && first(4).reps <= 6); // 볼륨 날
   s.formLogs[4].rpe = 9; // 힘들었어도 하던 무게보다 내려가지 않음
   assert.equal(first(1).kg, 105);
   s.coach = { prog: { start: '2026-12-30', rests: { 0: 1 }, base: { bench: 110 }, baseAt: { bench: '2026-12-30' } } }; // 직접 낮추면 따름
@@ -169,8 +169,12 @@ test('탑세트 + 백오프: OHP 70×3 뒤 62.5kg 백오프, 백오프는 늘 �
   const s = mk({ formLogs: [{ date: '2026-12-24', lift: 'ohp', weight: 70, reps: 3, rpe: 8 }] });
   const h = planDay(s, 2, o).items[0];
   assert.deepEqual([h.kg, h.reps, h.sets, h.back], [70, 3, 1, { kg: 62.5, reps: 4, sets: 3 }]);
-  assert.equal(planDay(s, 1, o).items[0].back, undefined); // 벤치는 같은 무게로 세트
-  for (let w = 0; w < 11; w++) for (const k of [0, 2, 3]) {
+  // 벤치: 기반 3주의 주당 반복 수가 충분한지 (무거운 3회 세트로만 채우면 24회 안팎으로 줄어듦)
+  for (let w = 1; w <= 3; w++) {
+    const reps = weekPlan(s, w, o).days.flatMap((d) => d.items).filter((i) => i.lift === 'bench').reduce((n, i) => n + i.sets * i.reps + (i.back ? i.back.sets * i.back.reps : 0), 0);
+    assert.ok(reps >= 35, `${w}주 벤치 ${reps}회`);
+  }
+  for (let w = 0; w < 11; w++) for (const k of [0, 1, 2, 3]) {
     const i = planDay(s, w * 7 + k, o).items.find((x) => x.kind === 'heavy');
     if (i.back) assert.ok(i.back.kg < i.kg && i.back.sets >= 1 && (i.lift !== 'ohp' || i.back.kg >= 60) && (i.lift !== 'deadlift' || i.back.reps <= 3));
   }
