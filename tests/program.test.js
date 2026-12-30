@@ -90,9 +90,9 @@ test('사용자 조건: OHP 주 4회·60kg 이상, 데드·벤치 본세트 저�
   }
   // 예전에 지적된 경우: 70×3 다음이 70×2가 되지 않음
   const h = (w) => planDay(s, (w - 1) * 7 + 2, o).items[0];
-  assert.equal(h(5).reps, 3);
-  assert.equal(h(6).reps, 2);
-  assert.ok(h(6).kg > h(5).kg);
+  assert.equal(h(3).reps, 3);
+  assert.equal(h(5).reps, 2);
+  assert.ok(h(5).kg > h(3).kg);
 });
 
 test('러닝: 힘든 러닝·롱 런은 하체 날과 그 전날에 없음, 주 4회', () => {
@@ -177,6 +177,21 @@ test('탑세트 + 백오프: OHP 70×3 뒤 62.5kg 백오프, 백오프는 늘 �
   for (let w = 0; w < 11; w++) for (const k of [0, 1, 2, 3]) {
     const i = planDay(s, w * 7 + k, o).items.find((x) => x.kind === 'heavy');
     if (i.back) assert.ok(i.back.kg < i.kg && i.back.sets >= 1 && (i.lift !== 'ohp' || i.back.kg >= 60) && (i.lift !== 'deadlift' || i.back.reps <= 3));
+  }
+});
+
+test('전 종목 균형: 훈련 주 탑세트 RPE 7~9(기록 없는 1주차 6.5~), 강화·피크 주 백오프도 1RM의 74% 이상, 회복 주는 반복이 60% 이하', () => {
+  const s = mk(prog('2027-01-04', {}, { squat: 155, bench: 122.5, deadlift: 185, ohp: 80 }));
+  const main = { squat: 0, bench: 1, ohp: 2, deadlift: 3 };
+  for (const [l, k] of Object.entries(main)) {
+    const reps = (w) => weekPlan(s, w, o).days.flatMap((d) => d.items).filter((i) => i.lift === l).reduce((n, i) => n + i.sets * i.reps + (i.back ? i.back.sets * i.back.reps : 0), 0);
+    for (const w of [1, 2, 3, 5, 6, 7, 9, 10]) {
+      const i = planDay(s, (w - 1) * 7 + k, o).items.find((x) => x.kind === 'heavy');
+      assert.ok(i.rpe >= (w === 1 ? 6.5 : 7) && i.rpe <= 9, `${l} ${w}주 RPE ${i.rpe}`);
+      assert.equal(!!i.single, w === 10 || (w === 9 && l !== 'deadlift'), `${l} ${w}주 싱글`);
+      if (w >= 5) assert.ok(i.back.kg / (s.coach.prog.base[l] * (1 + 0.006 * (w - 1))) >= 0.74, `${l} ${w}주 백오프 ${i.back.kg}`);
+    }
+    assert.ok(reps(4) <= reps(3) * 0.6 && reps(8) <= reps(7) * 0.6, `${l} 회복 주`);
   }
 });
 
